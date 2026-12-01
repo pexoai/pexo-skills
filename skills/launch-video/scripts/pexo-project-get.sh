@@ -9,8 +9,13 @@ if [[ $# == 2 ]]; then
   [[ "$2" == --full-history ]] || { usage >&2; exit 2; }
   full=true
 fi
-project=$(pexo_get "/api/biz/projects/$(pexo_query_value "$pid")")
-path="/api/chat?projectId=$(pexo_query_value "$pid")"
+project=$(pexo_get_project "$pid")
+if [[ "$(jq -r '.agentRuntime' <<<"$project")" == legacy ]]; then
+  source "$(dirname "$0")/_legacy.sh"
+  pexo_legacy_project_get "$project" "$pid" "$full"
+  exit 0
+fi
+path="$_PEXO_NATIVE_CHAT_PATH?projectId=$(pexo_query_value "$pid")"
 state=$(pexo_get "$path")
 # Reject an old server explicitly instead of interpreting missing fields as success.
 jq -e '.items | type == "array"' >/dev/null <<<"$state"
@@ -24,7 +29,7 @@ previous_page() {
 cursor=$(previous_page <<<"$state")
 # A native continuation may span executions. Keep the whole latest user turn.
 while [[ -n "$cursor" ]]; do
-  if [[ "$full" == false ]] && jq -e 'any(.[]; .kind == "message" and .payload.role == "user" and .payload.message.purpose != "media_confirmation")' >/dev/null <<<"$items"; then break; fi
+  if [[ "$full" == false ]] && jq -e 'any(.[]; .kind == "message" and .payload.role == "user" and (.payload.message.purpose | IN("media_confirmation", "media_completion") | not))' >/dev/null <<<"$items"; then break; fi
   page=$(pexo_get "$path$cursor")
   jq -e '.items | type == "array"' >/dev/null <<<"$page"
   items=$(jq -nc --argjson older "$page" --argjson newer "$items" '$older.items + $newer')
@@ -32,15 +37,19 @@ while [[ -n "$cursor" ]]; do
   cursor=$(previous_page <<<"$page")
 done
 if [[ "$full" == false ]]; then
-  items=$(jq -c '([to_entries[] | select(.value.kind == "message" and .value.payload.role == "user" and .value.payload.message.purpose != "media_confirmation") | .key] | last) as $start | .[($start // 0):]' <<<"$items")
+  items=$(jq -c '([to_entries[] | select(.value.kind == "message" and .value.payload.role == "user" and (.value.payload.message.purpose | IN("media_confirmation", "media_completion") | not)) | .key] | last) as $start | .[($start // 0):]' <<<"$items")
 fi
 messages=$(jq -f "$(dirname "$0")/messages.jq" <<<"$items")
 status=$(jq -r '.execution.status // "idle"' <<<"$state")
 execution_id=$(jq -r '.execution.executionId // empty' <<<"$state")
 confirmation=null
-# Only a current deferred media batch needs the quote endpoint, not ordinary chat.
-if [[ "$full" == false && "$status" == completed ]] && jq -e --arg id "$execution_id" 'any(.[]; .executionId == $id and .kind == "tool" and (.payload.call.name | startswith("mcp__media-orchestrator__")) and .payload.result.structuredContent.status == "awaiting_confirmation")' >/dev/null <<<"$items"; then
+# The tool result may still say "submitted" when the server has a pending quote.
+if [[ "$full" == false && "$status" == completed && -n "$execution_id" ]]; then
   confirmation=$(pexo_get "$(pexo_confirmation_path "$pid" "$execution_id")")
+  jq -e --arg execution "$execution_id" '
+    if . == null or (.executionId == $execution and (.status | IN("collecting", "pending", "approved", "declined", "empty")))
+    then true else error("Invalid native media confirmation state") end
+  ' >/dev/null <<<"$confirmation"
 fi
 case "$status" in
   queued|running|cancelling) action=WAIT; hint='Work is running. Poll again; do not submit another message.' ;;
@@ -53,7 +62,12 @@ case "$status" in
       action=DELIVER; hint='Fetch and deliver the final_video asset.'
     fi
     case "$(jq -r '.status // empty' <<<"$confirmation")" in
-      pending) action=CONFIRM; hint='Ask the user to approve this exact quote. Never approve automatically.' ;;
+      pending)
+        if jq -e '.quoteId | type == "string" and length > 0' >/dev/null <<<"$confirmation"; then
+          action=CONFIRM; hint='Ask the user to approve this exact quote. Never approve automatically.'
+        else
+          action=WAIT; hint='The server is calculating the quote. Poll again.'
+        fi ;;
       collecting|approved) action=WAIT; hint='The server is preparing or continuing this media batch. Poll again.' ;;
     esac ;;
   *) printf 'Unknown Agent execution status: %s\n' "$status" >&2; exit 1 ;;

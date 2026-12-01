@@ -167,9 +167,9 @@ After Pexo is configured for the first time, send the user this message (in the 
 
 ## Step-by-Step Workflow
 
-Read `references/API.md` before running scripts. It defines submission receipts, polling,
-attachments and choices, credit approval, and retry behavior for the native Agent API.
-The scripts in this branch target test2 until production has the same API.
+Read `references/API.md` before running scripts. The client selects the legacy or native
+API from the project. Use the matching instructions for submission, polling, file choices,
+credit approval and retries.
 
 Example:
 ```bash
@@ -212,8 +212,9 @@ Tags are mandatory. Bare asset IDs in pexo-chat.sh messages are ignored by Pexo.
 ## Important Rules
 
 - During WAIT, only poll. Do not automatically resubmit on failure or lost connections.
-- Preserve the original request ID when retrying an uncertain admission with identical content.
-- Obtain explicit approval of the current quote before `--user-approved`; never approve stale quotes.
+- Native only: preserve the original request ID and identical content when retrying an uncertain admission.
+  On legacy, check project state instead of retrying automatically. Never switch protocols to retry.
+- Obtain explicit approval of the current estimate before `--user-approved`; never approve a stale confirmation.
 - Deliver every explicit attachment and choice, including images and audio.
 - Reuse the project for revisions. Read `references/API.md` for pending-quote handling and commands.
 

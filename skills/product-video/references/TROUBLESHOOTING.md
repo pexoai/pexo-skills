@@ -8,12 +8,13 @@ Read `API.md` for the protocol and command reference.
 - `401` with “API key authentication is not allowed for this endpoint”: the server's route policy
   does not allow this operation. This does not mean the key is invalid. Report the endpoint;
   do not silently switch to a browser session or rotate keys.
-- `Invalid Agent request` or missing native receipt/items: client and server protocols differ.
-  This branch targets test2. Do not repeatedly retry against the legacy production API.
-- A timeout or lost acknowledgment does not prove a message was rejected. Reuse the printed
-  request ID and identical content if retrying admission; never create a new ID automatically.
-- `FAILED`: inspect `error` and `execution.status`. `recovery_required` is not an instruction
-  to submit “continue” or regenerate. Report the failure and project link.
+- Unknown project runtime, `project_runtime_mismatch`, or a missing native route/receipt:
+  check the project and the deployment's routes. Do not retry the write on the other protocol.
+- A timeout or lost acknowledgment does not prove a message was rejected. Native: reuse the
+  printed request ID and identical content if retrying admission. Legacy: check the project
+  before sending anything else; there is no request ID for a safe retry.
+- `FAILED` or legacy `RECONNECT`: inspect `error`, `execution.status` or `recentMessages` for
+  the applicable runtime. Report the failure and project link. Never submit “continue” automatically.
 - `CONFIRM`: ask permission for the exact current quote. Insufficient credits require a top-up
   and a fresh quote read; an expired or changed quote requires fresh consent.
 - Quote decision timeout: read status first. The server may already have accepted the decision.

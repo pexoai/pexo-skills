@@ -42,9 +42,9 @@ PEXO_API_KEY="sk-<your-api-key>"
 
 ## Workflow
 
-Read `references/API.md` before running the bundled scripts. It defines the native Agent
-submission, polling, file choices, explicit credit approval and retry rules. This branch
-targets test2 until production exposes the same API. Each skill contains its own runnable client.
+Read `references/API.md` before running the bundled scripts. Each skill contains its own
+client and selects the legacy or native API from the project. Follow the matching
+submission, polling, credit approval and retry instructions.
 
 Reply in the user's language, relay their words verbatim and only upload selected files with
 consent. Read every public message and attachment. Never submit chat while waiting or approve

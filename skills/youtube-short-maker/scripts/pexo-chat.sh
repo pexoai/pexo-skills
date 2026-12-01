@@ -7,30 +7,46 @@ usage() {
 Usage: pexo-chat.sh <project_id> <message> [--choice <asset_id>]
        [--billing-confirmation-mode always|threshold] [--request-id <id>] [--timeout <seconds>]
 
-Submit one message using the native Agent API. Returns a JSON admission receipt,
-not an SSE connection. Poll with pexo-project-get.sh; disconnecting does not stop work.
-Use the same --request-id when retrying an uncertain submission with the same content.
+Select the protocol from the project. Legacy returns an SSE acknowledgement;
+native returns a durable JSON admission receipt. Poll with pexo-project-get.sh.
+Native only: reuse --request-id and identical content after an uncertain submission.
+Legacy: check project state after an uncertain acknowledgement; do not retry automatically.
 Reference uploaded files with <original-image>, <original-video> or <original-audio> tags.
 HELP
 }
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 [[ $# -ge 2 ]] || { usage >&2; exit 2; }
 pid="$1"; message="$2"; shift 2
-_PEXO_REQUEST_TIMEOUT="${PEXO_CHAT_ACK_TIMEOUT:-$_PEXO_REQUEST_TIMEOUT}"
-choice=""; mode=""; request_id="$(pexo_request_id)"
+timeout="${PEXO_CHAT_ACK_TIMEOUT:-}"
+choice=""; mode=""; request_id=""; has_request_id=false
 while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || { usage >&2; exit 2; }
   case "$1" in
     --choice) choice="$2" ;;
     --billing-confirmation-mode) mode="$2" ;;
-    --request-id) request_id="$2" ;;
-    --timeout) _PEXO_REQUEST_TIMEOUT="$2" ;;
+    --request-id) request_id="$2"; has_request_id=true ;;
+    --timeout) timeout="$2" ;;
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
   esac
   shift 2
 done
-[[ -n "$pid" && -n "$message" && -n "$request_id" && ${#request_id} -le 128 ]] || { usage >&2; exit 2; }
+[[ -n "$pid" && -n "$message" ]] || { usage >&2; exit 2; }
+if [[ "$has_request_id" == true && ( -z "$request_id" || ${#request_id} -gt 128 ) ]]; then
+  usage >&2; exit 2
+fi
 mode=$(pexo_resolve_billing_confirmation_mode "$mode")
+project=$(pexo_get_project "$pid")
+if [[ "$(jq -r '.agentRuntime' <<<"$project")" == legacy ]]; then
+  [[ "$has_request_id" == false ]] || { echo '--request-id is only valid on native projects; check project state before retrying.' >&2; exit 2; }
+  source "$(dirname "$0")/_legacy.sh"
+  pexo_legacy_chat "$project" "$pid" "$message" "$choice" "$mode" "${timeout:-20}"
+  exit 0
+fi
+
+_PEXO_REQUEST_TIMEOUT="${timeout:-$_PEXO_REQUEST_TIMEOUT}"
+if [[ "$has_request_id" == false ]]; then
+  request_id=$(pexo_request_id)
+fi
 body=$(jq -nc --arg project "$pid" --arg text "$message" --arg choice "$choice" --arg id "$request_id" --arg mode "$mode" '
   [$text | match("<original-(image|video|audio)>([^<>]+)</original-\\1>"; "g") | .captures[1].string] +
   (if $choice == "" then [] else [$choice] end) | unique as $assets |
@@ -40,8 +56,9 @@ body=$(jq -nc --arg project "$pid" --arg text "$message" --arg choice "$choice" 
 ')
 # Print the identity before transport so a lost acknowledgement can be retried safely.
 printf 'Request ID: %s\n' "$request_id" >&2
-receipt=$(pexo_post /api/chat "$body")
-jq -e --arg id "$request_id" '
-  if (.executionId | type) != "string" then error("Missing Agent admission receipt")
+receipt=$(pexo_post "$_PEXO_NATIVE_CHAT_PATH" "$body")
+jq -e --arg id "$request_id" --arg project "$pid" '
+  if (.executionId | type) != "string" or .executionId == "" or .projectId != $project then
+    error("Missing or invalid native Agent admission receipt")
   else . + {requestId: $id, submissionMode: "async", pollAfterSeconds: 60} end
 ' <<<"$receipt"

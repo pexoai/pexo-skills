@@ -65,8 +65,9 @@ If this returns a JSON list (even if empty), setup is complete.
 
 ### Unsupported Pexo API origin
 
-Only `https://pexo.ai` and `https://test2.pexo.ai` are accepted. Set test2 explicitly for this
-native-client branch; use a key created in that environment. See `API.md` for rollout compatibility.
+Only `https://pexo.ai` and `https://test2.pexo.ai` are accepted. Production is the default.
+If using test2, use a key created there and make sure the deployment has the split chat routes
+described in `API.md`.
 
 ### "Set PEXO_API_KEY in ~/.pexo/config or env"
 

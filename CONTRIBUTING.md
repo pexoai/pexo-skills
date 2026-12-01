@@ -51,5 +51,5 @@ files into the scenario skills. Installed skills remain independent; they do not
 sibling skill at runtime. CI checks that bundled copies match and runs HTTP fixture tests.
 
 Validate with `python3 scripts/sync-agent-client.py --check` and
-`python3 -m unittest discover -s tests -v`. Native-client releases must wait until the target
-production API has rolled out; feature-branch tests use test2 explicitly.
+`python3 -m unittest discover -s tests -v`. Before publishing, smoke-test both runtimes
+with one client build against an environment exposing the split chat routes.

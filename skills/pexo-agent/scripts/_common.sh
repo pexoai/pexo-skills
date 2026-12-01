@@ -39,6 +39,12 @@ _pexo_set_config_default() {
     PEXO_CHAT_ACK_TIMEOUT)
       [[ -n "${PEXO_CHAT_ACK_TIMEOUT+x}" ]] || export PEXO_CHAT_ACK_TIMEOUT="$value"
       ;;
+    PEXO_BILLING_CONFIRMATION_HISTORY_MAX_ATTEMPTS)
+      [[ -n "${PEXO_BILLING_CONFIRMATION_HISTORY_MAX_ATTEMPTS+x}" ]] || export PEXO_BILLING_CONFIRMATION_HISTORY_MAX_ATTEMPTS="$value"
+      ;;
+    PEXO_BILLING_CONFIRMATION_HISTORY_RETRY_DELAY)
+      [[ -n "${PEXO_BILLING_CONFIRMATION_HISTORY_RETRY_DELAY+x}" ]] || export PEXO_BILLING_CONFIRMATION_HISTORY_RETRY_DELAY="$value"
+      ;;
     PEXO_TMP_DIR)
       [[ -n "${PEXO_TMP_DIR+x}" ]] || export PEXO_TMP_DIR="$value"
       ;;
@@ -128,6 +134,22 @@ pexo_request_id() {
 pexo_query_value() {
   jq -nr --arg value "$1" '$value | @uri'
 }
+
+# Older servers omit agentRuntime. A failed lookup or unknown runtime must not select a protocol.
+pexo_get_project() {
+  local project
+  project=$(pexo_get "/api/biz/projects/$(pexo_query_value "$1")") || return
+  jq -se --arg pid "$1" '
+    if length != 1 then error("Invalid project metadata") else .[0] end |
+    if type != "object" or .projectId != $pid then error("Invalid project metadata")
+    elif .agentRuntime == null then .agentRuntime = "legacy"
+    elif .agentRuntime == "legacy" or .agentRuntime == "native" then .
+    else error("Unsupported project agentRuntime")
+    end
+  ' <<<"$project"
+}
+
+_PEXO_NATIVE_CHAT_PATH="/api/chat/native"
 
 pexo_confirmation_path() {
   printf '/api/biz/projects/%s/executions/%s/media-confirmation' "$(pexo_query_value "$1")" "$(pexo_query_value "$2")"
@@ -257,7 +279,7 @@ _pexo_emit_error() {
 _pexo_request_json() (
   local method="$1" path="$2" body="${3:-}"
   shift 3
-  pexo_require_config
+  pexo_require_config || return
   local body_file err_file http_code response
   body_file=$(mktemp)
   err_file=$(mktemp)
