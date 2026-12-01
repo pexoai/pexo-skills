@@ -11,9 +11,8 @@ on:
         required: true
         default: 'pexo-agent'
       version:
-        description: 'Semver version (defaults to repository VERSION)'
-        required: false
-        default: ''
+        description: 'Semver version to publish for the selected skill'
+        required: true
       changelog:
         description: 'Release notes for this skill version'
         required: false
@@ -98,13 +97,18 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
-      - name: Install ClaWHub CLI
-        run: npm install -g clawhub
+      - name: Install ClawHub CLI
+        run: npm install -g clawhub@0.27.0
 
-      - name: Login to ClaWHub
-        run: clawhub login --token "$CLAWHUB_TOKEN"
+      - name: Log in to ClawHub
+        run: |
+          if [ -z "$CLAWHUB_TOKEN" ]; then
+            echo "::error::Configure the CLAWHUB_TOKEN Actions secret with @pexo publishing permissions."
+            exit 1
+          fi
+          clawhub auth login --token "$CLAWHUB_TOKEN"
 
       - name: Extract version from tag
         id: version
@@ -115,21 +119,27 @@ jobs:
             VERSION="${GITHUB_REF#refs/tags/v}"
           else
             VERSION="$INPUT_VERSION"
-            if [ -z "$VERSION" ]; then
-              VERSION="$(cat VERSION)"
-            fi
           fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.+-]+)?$ ]]; then
+            echo '::error::Expected a Semver release version.'
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "📦 Publishing version: $VERSION"
 
-      - name: Publish all skills to ClaWHub
+      - name: Publish skills to @pexo on ClawHub
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           TARGET_SKILL: ${{ github.event.inputs.skill }}
           RELEASE_CHANGELOG: ${{ github.event.inputs.changelog }}
         run: |
-          VERSION="$RELEASE_VERSION"
-          
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ ! "$TARGET_SKILL" =~ ^[a-z0-9-]+$ || ! -f "skills/$TARGET_SKILL/SKILL.md" ]]; then
+              echo '::error::Select an existing skill directory to publish.'
+              exit 1
+            fi
+          fi
+
           for skill_dir in skills/*/; do
             skill_name=$(basename "$skill_dir")
             
@@ -138,10 +148,11 @@ jobs:
               continue
             fi
             
-            # Extract version from SKILL.md frontmatter if available
-            skill_version=$(grep "^version:" "$skill_dir/SKILL.md" 2>/dev/null | awk '{print $2}' | tr -d '"')
-            if [ -z "$skill_version" ]; then
-              skill_version="$VERSION"
+            # Manual releases use the explicit version; tag releases keep existing overrides.
+            skill_version="$RELEASE_VERSION"
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              override=$(grep "^version:" "$skill_dir/SKILL.md" 2>/dev/null | awk '{print $2}' | tr -d '"')
+              skill_version="${override:-$skill_version}"
             fi
 
             clawhub_slug="$skill_name"
@@ -161,6 +172,7 @@ jobs:
             publish_args=(
               "./$skill_dir"
               --slug "$clawhub_slug"
+              --owner pexo
               --version "$skill_version"
               --changelog "$changelog"
             )
@@ -168,7 +180,7 @@ jobs:
               publish_args+=(--name "$clawhub_name")
             fi
 
-            clawhub publish "${publish_args[@]}"
+            clawhub skill publish "${publish_args[@]}"
             
             echo "✅ $skill_name published"
           done
@@ -180,6 +192,7 @@ jobs:
     name: Bootstrap skills.sh Install Count
     runs-on: ubuntu-latest
     needs: validate
+    if: github.event_name == 'push'
     steps:
       - name: Set up Node.js
         uses: actions/setup-node@v4

@@ -16,7 +16,7 @@ description: >
 license: MIT-0
 metadata:
   author: pexoai
-  version: "0.3.16"
+  version: "0.3.17"
   openclaw:
     requires:
       env:
