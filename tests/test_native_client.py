@@ -1,9 +1,12 @@
 """Exercise the installed shell client against HTTP fixtures, without cloud credentials."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+from threading import Thread
 import unittest
 from typing import Any, Literal, overload
 
@@ -45,7 +48,11 @@ def value(flag, default=None): return args[args.index(flag)+1] if flag in args e
 url=urlsplit(args[-1]); path=url.path+('?' + url.query if url.query else '')
 method=value('-X','GET'); body=value('-d')
 with open(os.environ['TEST_REQUESTS'],'a') as f:
- f.write(json.dumps({'method':method,'path':path,'body':json.loads(body) if body else None})+'\\n')
+ f.write(json.dumps({'method':method,'path':path,'max_time':value('--max-time'),
+                     'connect_timeout':value('--connect-timeout'),
+                     'header':value('-H') if method=='PUT' else None,'body':json.loads(body) if body else None})+'\\n')
+if method == 'PUT' and url.hostname == '127.0.0.1' and os.environ.get('TEST_PUT_CURL'):
+ os.execv(os.environ['TEST_PUT_CURL'], ['curl', '-q', '--noproxy', '*', *args])
 routes=json.loads(Path(os.environ['TEST_RESPONSES']).read_text())
 response=routes.get(method+' '+path, {'status':404,'body':{'error':'unexpected fixture request '+path}})
 body=response.get('raw',json.dumps(response.get('body',{})))
@@ -110,6 +117,121 @@ sys.exit(response.get('exit',0))
 
     def calls(self):
         return [json.loads(line) for line in self.requests.read_text().splitlines()] if self.requests.exists() else []
+
+    def upload_routes(self, upload_url='https://storage.invalid/put'):
+        prefix = '/api/biz/projects/project/assets/'
+        self.response(prefix+'upload-credential', {'data': {
+            'assetId': 'a_12345678', 'storagePath': 'folder/file',
+            'uploadUrl': upload_url}, 'code': 200}, 'POST')
+        self.response('/put', {}, 'PUT')
+        self.response(prefix+'a_12345678/finalize', {}, 'POST')
+
+    def upload(self, path):
+        self.fixture.write_text(json.dumps(self.routes))
+        result = subprocess.run(['bash', str(CLIENT / 'pexo-upload.sh'), 'project', str(path)],
+                                env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'a_12345678')
+
+    def test_upload_literal_paths_with_real_curl(self):
+        # Only the API calls are mocked: curl itself can expand --upload-file.
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_PUT(self):
+                received.append(self.rfile.read(int(self.headers['Content-Length'])))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        curl = shutil.which('curl')
+        self.assertIsNotNone(curl)
+        self.env['TEST_PUT_CURL'] = curl
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.upload_routes(f'http://127.0.0.1:{server.server_port}/put')
+        (self.dir / 'va.csv').write_bytes(b'neighbor a')
+        (self.dir / 'vb.csv').write_bytes(b'neighbor b')
+        for name in ('v{a,b}.csv', '报价[修订版].pdf'):
+            with self.subTest(name=name):
+                received.clear()
+                path = self.dir / name
+                path.write_bytes(b'only selected bytes' + name.encode())
+                self.upload(path)
+                self.assertEqual(received, [path.read_bytes()])
+                self.assertEqual(self.calls()[-1]['body']['file_name'], name)
+
+    def test_upload_timeout_is_independent_of_api_timeout(self):
+        self.upload_routes()
+        path = self.dir / 'clip.mp4'
+        path.write_bytes(b'video')
+        self.env.pop('PEXO_UPLOAD_TIMEOUT', None)
+        self.env.update(PEXO_CONNECT_TIMEOUT='7', PEXO_REQUEST_TIMEOUT='31')
+        config = self.dir / 'config'
+        self.env['PEXO_CONFIG'] = str(config)
+        for configured, override, expected in [(None, None, '1800'), ('900', None, '900'),
+                                               ('900', '1200', '1200')]:
+            with self.subTest(configured=configured, override=override):
+                if configured:
+                    config.write_text(f'PEXO_UPLOAD_TIMEOUT={configured}\n')
+                if override:
+                    self.env['PEXO_UPLOAD_TIMEOUT'] = override
+                self.upload(path)
+                calls = self.calls()[-3:]
+                self.assertEqual([c['max_time'] for c in calls], ['31', expected, '31'])
+                self.assertEqual([c['connect_timeout'] for c in calls], ['7'] * 3)
+
+    def test_document_upload_and_media_compatibility(self):
+        self.upload_routes()
+        office = 'application/vnd.openxmlformats-officedocument.'
+        types = {'PDF': 'application/pdf', 'ppt': 'application/vnd.ms-powerpoint',
+                 'pptx': office+'presentationml.presentation', 'doc': 'application/msword',
+                 'docx': office+'wordprocessingml.document', 'xlsx': office+'spreadsheetml.sheet',
+                 'txt': 'text/plain', 'md': 'text/markdown', 'csv': 'text/csv'}
+        for ext in [*types, 'png', 'mp4', 'mp3']:
+            with self.subTest(ext=ext):
+                path = self.dir / ('测试 "sample".' + ext)
+                path.write_bytes(b'fixture')
+                if ext == 'PDF':
+                    with path.open('r+b') as file:
+                        file.truncate(50*1024*1024)
+                self.upload(path)
+                start, put, finish = self.calls()[-3:]
+                self.assertEqual(start['body'], {'file_name': path.name, 'file_size': path.stat().st_size})
+                self.assertEqual(put['method'], 'PUT')
+                expected = {'png':'IMAGE', 'mp3':'AUDIO', 'mp4':'VIDEO'}.get(ext, 'FILE')
+                self.assertEqual(finish['body']['asset_type'], expected)
+                if ext in types:
+                    self.assertEqual(put['header'], 'Content-Type: '+types[ext])
+                    self.assertEqual(finish['body']['mime_type'], types[ext])
+
+    def test_invalid_or_oversized_documents_stop_before_network(self):
+        for name, size in [('big.docx', 50*1024*1024+1), ('empty.pdf', 0), ('legacy.xls', 1)]:
+            path = self.dir / name
+            with path.open('wb') as file:
+                file.truncate(size)
+            self.run_client('pexo-upload.sh', 'project', str(path), ok=False)
+        self.assertEqual(self.calls(), [])
+
+    def test_document_message_both_protocols(self):
+        self.native_project()
+        self.project('old', agentRuntime='legacy')
+        self.legacy_sse()
+        self.response(NATIVE_CHAT, EXECUTION, 'POST', 202)
+        tag = '<original-file>a_12345678</original-file>'
+        text = 'Read this ' + tag + tag
+        self.run_client('pexo-chat.sh', 'old', text)
+        self.run_client('pexo-chat.sh', 'project', text)
+        legacy, native = self.posts()
+        self.assertEqual(legacy['body']['native_inputs']['text'], text)
+        self.assertEqual(native['body']['message']['content'], [
+            {'type': 'text', 'text': text}, {'type': 'asset', 'assetId': 'a_12345678'}])
 
     def test_native_admission_preserves_words_assets_choice_and_identity(self):
         self.native_project()

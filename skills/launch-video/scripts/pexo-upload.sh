@@ -8,12 +8,13 @@ Usage:
   pexo-upload.sh -h | --help
 
 Description:
-  Upload a local media file to a project in three steps:
+  Upload a local media file or document to a project in three steps:
   1. Request upload credential
   2. PUT bytes to the presigned URL
   3. Finalize the asset
 
 Supported file types:
+  Documents (up to 50 MB each): pdf, ppt, pptx, doc, docx, xlsx, txt, md, csv
   Images: jpg, jpeg, png, webp, bmp, tiff, heic, heif
   Videos: mp4, mov, avi
   Audio:  mp3, wav, aac, m4a, ogg, flac
@@ -49,41 +50,53 @@ filepath="$2"
 
 [[ -f "$filepath" ]] || { echo "Error: file not found: $filepath" >&2; exit 1; }
 
-filename=$(basename "$filepath")
-filesize=$(stat -f%z "$filepath" 2>/dev/null || stat -c%s "$filepath" 2>/dev/null)
-asset_type=$(detect_asset_type "$filename")
-mime_type=$(detect_mime "$filepath")
-finalize_mime_type="$mime_type"
+filename="${filepath##*/}"
+lower_name=$(printf '%s' "$filename" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+filesize=$(wc -c < "$filepath" | tr -d '[:space:]')
+[[ "$filesize" =~ ^[0-9]+$ && "$filesize" -gt 0 ]] || { echo "Error: empty or unreadable file" >&2; exit 1; }
 
-[[ -n "${filesize:-}" ]] || { echo "Error: failed to determine file size: $filepath" >&2; exit 1; }
-
-[[ "$asset_type" != "UNKNOWN" ]] || {
-  echo "Error: unsupported file type: $filename" >&2
-  echo "Allowed: jpg jpeg png webp bmp tiff heic heif mp4 mov avi mp3 wav aac m4a ogg flac" >&2
-  exit 1
-}
-
-if ! mime_supported_for_asset_type "$mime_type" "$asset_type"; then
-  finalize_mime_type=""
-fi
+asset_type=$(detect_asset_type "$lower_name")
+case "$asset_type" in
+  UNKNOWN)
+    echo "Error: unsupported file type: $filename (see pexo-upload.sh --help)" >&2
+    exit 1 ;;
+  FILE)
+    if (( filesize > 50 * 1024 * 1024 )); then
+      echo "Error: document exceeds the 50 MB limit" >&2
+      exit 1
+    fi
+    mime_type=$(document_mime "$lower_name")
+    finalize_mime_type="$mime_type" ;;
+  *)
+    mime_type=$(detect_mime "$filepath")
+    finalize_mime_type=""
+    if mime_supported_for_asset_type "$mime_type" "$asset_type"; then
+      finalize_mime_type="$mime_type"
+    fi ;;
+esac
 
 # Phase 1: get upload credential
-cred=$(pexo_post "/api/biz/projects/${pid}/assets/upload-credential" \
-  "{\"file_name\":\"$filename\",\"file_size\":$filesize}")
+request=$(jq -nc --arg name "$filename" --argjson size "$filesize" '{file_name:$name,file_size:$size}')
+cred=$(pexo_post "/api/biz/projects/${pid}/assets/upload-credential" "$request")
+upload_url=$(jq -r '.uploadUrl // empty' <<<"$cred")
+asset_id=$(jq -r '.assetId // empty' <<<"$cred")
+storage_path=$(jq -r '.storagePath // empty' <<<"$cred")
+signed_type=$(jq -r '.contentType // empty' <<<"$cred")
+if [[ -z "$upload_url" || -z "$asset_id" || -z "$storage_path" ]]; then
+  echo "Error: incomplete upload credential" >&2
+  exit 1
+fi
 
-upload_url=$(echo "$cred" | jq -r '.uploadUrl')
-asset_id=$(echo "$cred" | jq -r '.assetId')
-storage_path=$(echo "$cred" | jq -r '.storagePath')
+# Phase 2: curl also expands braces and brackets in --upload-file paths.
+if ! http_code=$(curl -sS --globoff -X PUT \
+  --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$_PEXO_UPLOAD_TIMEOUT" \
+  -H "Content-Type: ${signed_type:-$mime_type}" --upload-file "$filepath" \
+  -o /dev/null -w '%{http_code}' "$upload_url" 2>/dev/null); then
+  echo "Error: upload transfer failed" >&2
+  exit 1
+fi
 
-[[ -n "$upload_url" && "$upload_url" != "null" ]] || { echo "Error: failed to get upload credential" >&2; echo "$cred" >&2; exit 1; }
-[[ -n "$asset_id" && "$asset_id" != "null" ]] || { echo "Error: upload credential missing assetId" >&2; echo "$cred" >&2; exit 1; }
-[[ -n "$storage_path" && "$storage_path" != "null" ]] || { echo "Error: upload credential missing storagePath" >&2; echo "$cred" >&2; exit 1; }
-
-# Phase 2: PUT raw bytes to presigned URL
-http_code=$(curl -sS -X PUT -H "Content-Type: $mime_type" \
-  --data-binary "@$filepath" -o /dev/null -w '%{http_code}' "$upload_url" 2>/dev/null || echo "000")
-
-[[ "$http_code" =~ ^2 ]] || { echo "Error: upload failed with HTTP $http_code" >&2; exit 1; }
+[[ "$http_code" =~ ^2[0-9][0-9]$ ]] || { echo "Error: upload failed with HTTP $http_code" >&2; exit 1; }
 
 # Phase 3: finalize
 finalize_body=$(jq -nc \

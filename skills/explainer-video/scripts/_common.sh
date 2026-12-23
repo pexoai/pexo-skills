@@ -36,6 +36,9 @@ _pexo_set_config_default() {
     PEXO_REQUEST_TIMEOUT)
       [[ -n "${PEXO_REQUEST_TIMEOUT+x}" ]] || export PEXO_REQUEST_TIMEOUT="$value"
       ;;
+    PEXO_UPLOAD_TIMEOUT)
+      [[ -n "${PEXO_UPLOAD_TIMEOUT+x}" ]] || export PEXO_UPLOAD_TIMEOUT="$value"
+      ;;
     PEXO_CHAT_ACK_TIMEOUT)
       [[ -n "${PEXO_CHAT_ACK_TIMEOUT+x}" ]] || export PEXO_CHAT_ACK_TIMEOUT="$value"
       ;;
@@ -110,6 +113,7 @@ pexo_select_base_url
 
 _PEXO_CONNECT_TIMEOUT="${PEXO_CONNECT_TIMEOUT:-10}"
 _PEXO_REQUEST_TIMEOUT="${PEXO_REQUEST_TIMEOUT:-60}"
+_PEXO_UPLOAD_TIMEOUT="${PEXO_UPLOAD_TIMEOUT:-1800}"
 
 pexo_resolve_billing_confirmation_mode() {
   local override="${1:-}"
@@ -313,6 +317,31 @@ pexo_post() {
   local body="${2:-}"
   shift 2 || true
   _pexo_request_json POST "$path" "$body" "$@"
+}
+
+# Match the service's canonical document MIME, not file(1)'s ZIP / OLE guess.
+document_mime() {
+  case "$1" in
+    *.txt) echo text/plain ;;
+    *.md) echo text/markdown ;;
+    *.csv) echo text/csv ;;
+    *.pdf) echo application/pdf ;;
+    *.doc) echo application/msword ;;
+    *.ppt) echo application/vnd.ms-powerpoint ;;
+    *.docx) echo application/vnd.openxmlformats-officedocument.wordprocessingml.document ;;
+    *.pptx) echo application/vnd.openxmlformats-officedocument.presentationml.presentation ;;
+    *.xlsx) echo application/vnd.openxmlformats-officedocument.spreadsheetml.sheet ;;
+    *) return 1 ;;
+  esac
+}
+
+detect_asset_type() {
+  case "$1" in
+    *.jpg|*.jpeg|*.png|*.webp|*.bmp|*.tiff|*.heic|*.heif) echo IMAGE ;;
+    *.mp4|*.mov|*.avi) echo VIDEO ;;
+    *.mp3|*.wav|*.aac|*.m4a|*.ogg|*.flac) echo AUDIO ;;
+    *) if document_mime "$1" >/dev/null; then echo FILE; else echo UNKNOWN; fi ;;
+  esac
 }
 
 detect_mime() {

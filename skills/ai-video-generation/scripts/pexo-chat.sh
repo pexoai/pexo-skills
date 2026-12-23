@@ -11,7 +11,7 @@ Select the protocol from the project. Legacy returns an SSE acknowledgement;
 native returns a durable JSON admission receipt. Poll with pexo-project-get.sh.
 Native only: reuse --request-id and identical content after an uncertain submission.
 Legacy: check project state after an uncertain acknowledgement; do not retry automatically.
-Reference uploaded files with <original-image>, <original-video> or <original-audio> tags.
+Reference uploaded files with <original-image>, <original-video>, <original-audio> or <original-file> tags.
 HELP
 }
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
@@ -48,7 +48,7 @@ if [[ "$has_request_id" == false ]]; then
   request_id=$(pexo_request_id)
 fi
 body=$(jq -nc --arg project "$pid" --arg text "$message" --arg choice "$choice" --arg id "$request_id" --arg mode "$mode" '
-  [$text | match("<original-(image|video|audio)>([^<>]+)</original-\\1>"; "g") | .captures[1].string] +
+  [$text | match("<original-(image|video|audio|file)>([^<>]+)</original-\\1>"; "g") | .captures[1].string] +
   (if $choice == "" then [] else [$choice] end) | unique as $assets |
   {projectId: $project, requestId: $id,
    message: {messageId: $id, billingPolicy: $mode,
