@@ -26,7 +26,7 @@ Keep keys in `~/.pexo/config` or `PEXO_API_KEY`, never in command arguments or l
 
 1. Create a project with `pexo-project-create.sh "<brief>"`; reuse it for revisions.
 2. Upload selected files with `pexo-upload.sh <project_id> <path>`.
-   Add `<original-image>asset_id</original-image>` (or video/audio) to the user's exact text.
+   Add `<original-image>asset_id</original-image>` (or video/audio; use `<original-file>asset_id</original-file>` for documents) to the user's exact text.
    Native also sends typed asset references. Public webpage URLs can be
    relayed in the text; do not download arbitrary URLs or unrelated local files.
 3. Submit with `pexo-chat.sh <project_id> "<exact text>"`.

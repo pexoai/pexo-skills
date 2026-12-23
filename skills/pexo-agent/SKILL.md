@@ -3,7 +3,7 @@ name: pexo-agent
 description: >
   AI video generation skill with auto model selection across Seedance 2,
   Kling 3.0, HappyHorse, and 10+ models. Produces finished multi-shot videos
-  (5–120s) from text, images, URLs, scripts, or audio — including AI music,
+  (5–120s) from text, documents, images, URLs, scripts, or audio — including AI music,
   lip sync, and multi-shot sequencing. Calls Pexo's external API, manages
   project status and billing confirmations, and transfers only user-approved
   briefs and assets. Runs setup diagnostics, stores generated downloads locally,
@@ -203,7 +203,13 @@ Tag formats:
 <original-image>asset-id</original-image>
 <original-video>asset-id</original-video>
 <original-audio>asset-id</original-audio>
+<original-file>asset-id</original-file>
 ```
+
+For each selected document, upload the original with `pexo-upload.sh` and append
+`<original-file>asset-id</original-file>` to the user's message. Do not convert it
+to images or relay extracted text instead. If upload fails, report the error;
+do not submit an incomplete set of attachments.
 
 Tags are mandatory. Bare asset IDs in pexo-chat.sh messages are ignored by Pexo.
 
@@ -223,9 +229,9 @@ Tags are mandatory. Bare asset IDs in pexo-chat.sh messages are ignored by Pexo.
 - Output: 5–120 second finished videos with music, subtitles, and transitions
 - Aspect ratios: 16:9 (landscape), 9:16 (portrait/vertical for TikTok, Reels, Shorts), 1:1 (square)
 - Auto model selection: Seedance 2, Kling 3.0, HappyHorse, and more — Pexo picks the best model per shot
-- Input types: text, images, URLs, scripts, audio
+- Input types: text, documents, images, URLs, scripts, audio
 - Production time: ~8 minutes for a 15-second 3-shot video, ~20 minutes for a 60-second brand video
-- Supported uploads: Images (jpg, png, webp, bmp, tiff, heic), Videos (mp4, mov, avi), Audio (mp3, wav, aac, m4a, ogg, flac)
+- Supported uploads: Documents (pdf, ppt, pptx, doc, docx, xlsx, txt, md, csv; up to 50 MB each), Images (jpg, png, webp, bmp, tiff, heic), Videos (mp4, mov, avi), Audio (mp3, wav, aac, m4a, ogg, flac)
 - Post-production: AI music, TTS narration, voice cloning, lip sync, subtitles, transitions
 
 ---

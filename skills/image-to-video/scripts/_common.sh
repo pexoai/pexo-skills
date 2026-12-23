@@ -315,6 +315,31 @@ pexo_post() {
   _pexo_request_json POST "$path" "$body" "$@"
 }
 
+# Match the service's canonical document MIME, not file(1)'s ZIP / OLE guess.
+document_mime() {
+  case "$1" in
+    *.txt) echo text/plain ;;
+    *.md) echo text/markdown ;;
+    *.csv) echo text/csv ;;
+    *.pdf) echo application/pdf ;;
+    *.doc) echo application/msword ;;
+    *.ppt) echo application/vnd.ms-powerpoint ;;
+    *.docx) echo application/vnd.openxmlformats-officedocument.wordprocessingml.document ;;
+    *.pptx) echo application/vnd.openxmlformats-officedocument.presentationml.presentation ;;
+    *.xlsx) echo application/vnd.openxmlformats-officedocument.spreadsheetml.sheet ;;
+    *) return 1 ;;
+  esac
+}
+
+detect_asset_type() {
+  case "$1" in
+    *.jpg|*.jpeg|*.png|*.webp|*.bmp|*.tiff|*.heic|*.heif) echo IMAGE ;;
+    *.mp4|*.mov|*.avi) echo VIDEO ;;
+    *.mp3|*.wav|*.aac|*.m4a|*.ogg|*.flac) echo AUDIO ;;
+    *) if document_mime "$1" >/dev/null; then echo FILE; else echo UNKNOWN; fi ;;
+  esac
+}
+
 detect_mime() {
   file --brief --mime-type "$1" 2>/dev/null || echo "application/octet-stream"
 }
