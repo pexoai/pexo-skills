@@ -87,11 +87,16 @@ if [[ -z "$upload_url" || -z "$asset_id" || -z "$storage_path" ]]; then
   exit 1
 fi
 
-# Phase 2: PUT raw bytes to presigned URL
-http_code=$(curl -sS -X PUT --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$_PEXO_REQUEST_TIMEOUT" -H "Content-Type: ${signed_type:-$mime_type}" \
-  --upload-file "$filepath" -o /dev/null -w '%{http_code}' "$upload_url" 2>/dev/null || echo "000")
+# Phase 2: curl also expands braces and brackets in --upload-file paths.
+if ! http_code=$(curl -sS --globoff -X PUT \
+  --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$_PEXO_UPLOAD_TIMEOUT" \
+  -H "Content-Type: ${signed_type:-$mime_type}" --upload-file "$filepath" \
+  -o /dev/null -w '%{http_code}' "$upload_url" 2>/dev/null); then
+  echo "Error: upload transfer failed" >&2
+  exit 1
+fi
 
-[[ "$http_code" =~ ^2 ]] || { echo "Error: upload failed with HTTP $http_code" >&2; exit 1; }
+[[ "$http_code" =~ ^2[0-9][0-9]$ ]] || { echo "Error: upload failed with HTTP $http_code" >&2; exit 1; }
 
 # Phase 3: finalize
 finalize_body=$(jq -nc \

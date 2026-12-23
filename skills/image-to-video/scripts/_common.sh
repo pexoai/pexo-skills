@@ -36,6 +36,9 @@ _pexo_set_config_default() {
     PEXO_REQUEST_TIMEOUT)
       [[ -n "${PEXO_REQUEST_TIMEOUT+x}" ]] || export PEXO_REQUEST_TIMEOUT="$value"
       ;;
+    PEXO_UPLOAD_TIMEOUT)
+      [[ -n "${PEXO_UPLOAD_TIMEOUT+x}" ]] || export PEXO_UPLOAD_TIMEOUT="$value"
+      ;;
     PEXO_CHAT_ACK_TIMEOUT)
       [[ -n "${PEXO_CHAT_ACK_TIMEOUT+x}" ]] || export PEXO_CHAT_ACK_TIMEOUT="$value"
       ;;
@@ -110,6 +113,7 @@ pexo_select_base_url
 
 _PEXO_CONNECT_TIMEOUT="${PEXO_CONNECT_TIMEOUT:-10}"
 _PEXO_REQUEST_TIMEOUT="${PEXO_REQUEST_TIMEOUT:-60}"
+_PEXO_UPLOAD_TIMEOUT="${PEXO_UPLOAD_TIMEOUT:-1800}"
 
 pexo_resolve_billing_confirmation_mode() {
   local override="${1:-}"
