@@ -7,19 +7,18 @@ subtitles — one skill, no model picking.
 ## Install
 
 ```bash
-npx skills add https://github.com/pexoai/pexo-skills --skill ai-video-generation
+npx -y skills add https://github.com/pexoai/pexo-skills --skill ai-video-generation -g -a claude-code -y
+# Or replace claude-code with codex or grok
 ```
 
 ## Configure
 
-Create `~/.pexo/config`:
+Get your setup message or API key from **Settings → Agents & API** at <https://pexo.ai/home?account=agents>, or configure interactively in your terminal:
 
+```bash
+bash scripts/pexo-configure.sh --prompt
+bash scripts/pexo-doctor.sh
 ```
-PEXO_BASE_URL="https://pexo.ai"
-PEXO_API_KEY="sk-<your-key>"
-```
-
-Get an API key at <https://pexo.ai>.
 
 ## Use
 
