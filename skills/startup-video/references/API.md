@@ -138,7 +138,7 @@ the pending items. Show the estimate and obtain explicit approval before running
 
 | Script | Arguments |
 |---|---|
-| `pexo-configure.sh` | `(--stdin \| --prompt) [--allow-custom-base-url] [--json]` |
+| `pexo-configure.sh` | `(--stdin \| --prompt) [--client <claude-code\|codex\|grok\|openclaw\|cli>] [--allow-custom-base-url] [--json]` |
 | `pexo-doctor.sh` | `[--json]` |
 | `pexo-project-create.sh` | `[project_name]` |
 | `pexo-project-list.sh` | `[page_size]` or `--page <n> --page-size <n>` |

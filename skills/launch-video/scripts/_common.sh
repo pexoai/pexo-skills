@@ -6,10 +6,42 @@ set -euo pipefail
 umask 077
 
 _PEXO_SKILL_VERSION="0.4.0"
-_PEXO_USER_AGENT="${_PEXO_USER_AGENT_OVERRIDE:-pexo-agent-skill/${_PEXO_SKILL_VERSION}}"
 _PEXO_CONFIG="${PEXO_CONFIG:-$HOME/.pexo/config}"
 _PEXO_PRODUCTION_BASE_URL="https://pexo.ai"
 _PEXO_REQUESTED_BASE_URL="${PEXO_BASE_URL:-}"
+
+_pexo_infer_client_from_path() {
+  local script_path="${1:-${BASH_SOURCE[0]:-}}"
+  local resolved_dir=""
+  if [[ -n "$script_path" ]]; then
+    resolved_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd -P || dirname "$script_path")
+  fi
+  case "/${resolved_dir}/" in
+    */.claude/*) printf 'claude-code' ;;
+    */.codex/*) printf 'codex' ;;
+    */.cursor/*) printf 'grok' ;;
+    */.openclaw/*) printf 'openclaw' ;;
+    *) printf 'cli' ;;
+  esac
+}
+
+pexo_resolve_client() {
+  local candidate="${PEXO_CLIENT:-}"
+  case "$candidate" in
+    claude-code|codex|grok|openclaw|cli)
+      printf '%s' "$candidate"
+      ;;
+    *)
+      _pexo_infer_client_from_path "${BASH_SOURCE[0]:-}"
+      ;;
+  esac
+}
+
+pexo_default_user_agent() {
+  printf 'pexo-agent-skill/%s (client=%s)' "$_PEXO_SKILL_VERSION" "$(pexo_resolve_client)"
+}
+
+_PEXO_USER_AGENT="${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}"
 
 _pexo_trim() {
   local value="${1:-}"
@@ -28,6 +60,9 @@ _pexo_set_config_default() {
       ;;
     PEXO_API_KEY)
       [[ -n "${PEXO_API_KEY+x}" ]] || export PEXO_API_KEY="$value"
+      ;;
+    PEXO_CLIENT)
+      [[ -n "${PEXO_CLIENT+x}" ]] || export PEXO_CLIENT="$value"
       ;;
     PEXO_BILLING_CONFIRMATION_MODE)
       [[ -n "${PEXO_BILLING_CONFIRMATION_MODE+x}" ]] || export PEXO_BILLING_CONFIRMATION_MODE="$value"
@@ -115,6 +150,7 @@ pexo_select_base_url() {
 if [[ "${_PEXO_SKIP_AUTO_INIT:-0}" != "1" ]]; then
   pexo_load_config "$_PEXO_CONFIG"
   pexo_select_base_url
+  _PEXO_USER_AGENT="${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}"
 fi
 
 _PEXO_CONNECT_TIMEOUT="${PEXO_CONNECT_TIMEOUT:-10}"
@@ -191,7 +227,7 @@ _pexo_escape_curl_cfg() {
 }
 
 _pexo_curl_config() {
-  local ua="${1:-$_PEXO_USER_AGENT}"
+  local ua="${1:-${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}}"
   local escaped_key escaped_ua
   escaped_key=$(_pexo_escape_curl_cfg "$PEXO_API_KEY")
   escaped_ua=$(_pexo_escape_curl_cfg "$ua")

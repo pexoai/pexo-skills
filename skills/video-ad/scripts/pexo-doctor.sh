@@ -46,8 +46,6 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
-_DOCTOR_USER_AGENT="pexo-agent-skill/0.4.0 (doctor)"
-_PEXO_USER_AGENT_OVERRIDE="$_DOCTOR_USER_AGENT"
 _PEXO_SKIP_AUTO_INIT=1
 _PEXO_SKIP_READONLY_BASE_URL=1
 source "$(dirname "$0")/_common.sh"
@@ -160,6 +158,11 @@ if ! cfg_load_err=$(pexo_load_config "$_PEXO_CONFIG" 2>&1); then
 else
   pexo_load_config "$_PEXO_CONFIG" >/dev/null 2>&1 || true
 fi
+
+_RESOLVED_CLIENT="$(pexo_resolve_client)"
+_DOCTOR_USER_AGENT="pexo-agent-skill/${_PEXO_SKILL_VERSION} (doctor; client=${_RESOLVED_CLIENT})"
+_PEXO_USER_AGENT_OVERRIDE="$_DOCTOR_USER_AGENT"
+_PEXO_USER_AGENT="$_DOCTOR_USER_AGENT"
 
 base_url_ok=false
 base_url_err=""

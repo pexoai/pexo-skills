@@ -14,18 +14,19 @@ source "$(dirname "$0")/_common.sh"
 usage() {
   cat <<'EOF'
 Usage:
-  pexo-configure.sh --stdin [--allow-custom-base-url] [--json]
-  pexo-configure.sh --prompt [--allow-custom-base-url] [--json]
+  pexo-configure.sh --stdin [--client <claude-code|codex|grok|openclaw|cli>] [--allow-custom-base-url] [--json]
+  pexo-configure.sh --prompt [--client <claude-code|codex|grok|openclaw|cli>] [--allow-custom-base-url] [--json]
   pexo-configure.sh -h | --help
 
 Description:
-  Atomically configure PEXO_API_KEY in ~/.pexo/config (or $PEXO_CONFIG) with
-  0600 permissions while preserving comments and other PEXO_* settings.
+  Atomically configure PEXO_API_KEY (and PEXO_CLIENT attribution) in ~/.pexo/config
+  (or $PEXO_CONFIG) with 0600 permissions while preserving comments and other PEXO_* settings.
   Never pass API keys as positional arguments or command-line flags.
 
 Options:
   --stdin                    Read single-line API key from standard input
   --prompt                   Prompt interactively without terminal echo
+  --client <id>              Persist PEXO_CLIENT (claude-code | codex | grok | openclaw | cli)
   --allow-custom-base-url    Allow a non-production PEXO_BASE_URL (alias: --allow-non-prod)
   --allow-non-prod           Alias for --allow-custom-base-url
   --json                     Emit a single JSON summary object on stdout
@@ -38,7 +39,18 @@ Exit codes:
 EOF
 }
 
+validate_client_id() {
+  case "${1:-}" in
+    claude-code|codex|grok|openclaw|cli) return 0 ;;
+    *)
+      printf "Error: invalid --client '%s' (expected claude-code, codex, grok, openclaw, or cli).\n" "${1:-}" >&2
+      return 1
+      ;;
+  esac
+}
+
 input_mode=""
+requested_client=""
 allow_custom_base_url=false
 json_output=false
 
@@ -61,6 +73,20 @@ while [[ $# -gt 0 ]]; do
         exit 2
       fi
       input_mode="prompt"
+      ;;
+    --client)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --client requires a value (claude-code, codex, grok, openclaw, or cli)." >&2
+        exit 2
+      fi
+      validate_client_id "$2" || exit 2
+      requested_client="$2"
+      shift
+      ;;
+    --client=*)
+      client_val="${1#--client=}"
+      validate_client_id "$client_val" || exit 2
+      requested_client="$client_val"
       ;;
     --allow-custom-base-url|--allow-non-prod)
       allow_custom_base_url=true
@@ -172,9 +198,10 @@ if [[ -e "$target_path" && ! -r "$target_path" ]]; then
   exit 1
 fi
 
-# Inspect existing config file syntax and any configured PEXO_BASE_URL before touching disk.
+# Inspect existing config file syntax and any configured PEXO_BASE_URL / PEXO_CLIENT before touching disk.
 file_base_url=""
 file_base_url_line=0
+file_client=""
 if [[ -f "$target_path" ]]; then
   line_no=0
   while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
@@ -211,6 +238,13 @@ if [[ -f "$target_path" ]]; then
           file_base_url="$cfg_val"
           file_base_url_line="$line_no"
         fi
+        ;;
+      PEXO_CLIENT)
+        case "$cfg_val" in
+          claude-code|codex|grok|openclaw|cli)
+            [[ -n "$file_client" ]] || file_client="$cfg_val"
+            ;;
+        esac
         ;;
       PEXO_API_KEY|PEXO_BILLING_CONFIRMATION_MODE|PEXO_CONNECT_TIMEOUT|PEXO_REQUEST_TIMEOUT|PEXO_UPLOAD_TIMEOUT|PEXO_CHAT_ACK_TIMEOUT|PEXO_BILLING_CONFIRMATION_HISTORY_MAX_ATTEMPTS|PEXO_BILLING_CONFIRMATION_HISTORY_RETRY_DELAY|PEXO_TMP_DIR)
         ;;
@@ -298,15 +332,37 @@ cleanup_tmp() {
 }
 trap cleanup_tmp EXIT
 
+resolved_client=""
+if [[ -n "$requested_client" ]]; then
+  resolved_client="$requested_client"
+else
+  inferred_client="$(_pexo_infer_client_from_path "$0")"
+  if [[ "$inferred_client" != "cli" ]]; then
+    resolved_client="$inferred_client"
+  elif [[ -n "$file_client" ]]; then
+    resolved_client="$file_client"
+  else
+    resolved_client="cli"
+  fi
+fi
+
 tmp_file=$(umask 077 && mktemp "${target_path}.tmp.XXXXXX")
 replacement_line="PEXO_API_KEY=\"${new_key}\""
+client_line="PEXO_CLIENT=\"${resolved_client}\""
 
 if [[ -f "$target_path" ]]; then
-  awk -v repl="$replacement_line" '
+  awk -v repl="$replacement_line" -v crepl="$client_line" '
     /^[[:space:]]*(export[[:space:]]+)?PEXO_API_KEY[[:space:]]*=/ {
       if (!replaced) {
         print repl
         replaced = 1
+      }
+      next
+    }
+    /^[[:space:]]*(export[[:space:]]+)?PEXO_CLIENT[[:space:]]*=/ {
+      if (!client_replaced) {
+        print crepl
+        client_replaced = 1
       }
       next
     }
@@ -315,10 +371,13 @@ if [[ -f "$target_path" ]]; then
       if (!replaced) {
         print repl
       }
+      if (!client_replaced) {
+        print crepl
+      }
     }
   ' "$target_path" > "$tmp_file"
 else
-  printf '%s\n' "$replacement_line" > "$tmp_file"
+  printf '%s\n%s\n' "$replacement_line" "$client_line" > "$tmp_file"
 fi
 
 chmod 600 "$tmp_file"
@@ -337,8 +396,9 @@ if [[ "$json_output" == true ]]; then
   jq -nc \
     --arg configPath "$target_path" \
     --arg effectiveBaseUrl "$effective_base_url" \
+    --arg client "$resolved_client" \
     --arg apiKey "configured (len=${key_len})" \
-    '{ok: true, configPath: $configPath, effectiveBaseUrl: $effectiveBaseUrl, apiKey: $apiKey}'
+    '{ok: true, configPath: $configPath, effectiveBaseUrl: $effectiveBaseUrl, client: $client, apiKey: $apiKey}'
 else
-  printf 'Configured PEXO_API_KEY (len=%d) in %s (origin: %s)\n' "$key_len" "$target_path" "$effective_base_url"
+  printf 'Configured PEXO_API_KEY (len=%d, client=%s) in %s (origin: %s)\n' "$key_len" "$resolved_client" "$target_path" "$effective_base_url"
 fi

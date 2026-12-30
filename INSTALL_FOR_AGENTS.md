@@ -37,7 +37,7 @@ Before Step 2, verify `$dir/SKILL.md`, `$dir/scripts/pexo-configure.sh`, and `$d
 If the user has not provided an API key yet, direct them to **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). Once provided, pipe it via standard input:
 
 ```bash
-printf '%s\n' "$pexo_key" | bash "$dir/scripts/pexo-configure.sh" --stdin
+printf '%s\n' "$pexo_key" | bash "$dir/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
 ```
 
 - Never pass the key in command-line arguments, echo it in chat, or overwrite other settings manually.

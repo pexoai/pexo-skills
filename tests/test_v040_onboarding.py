@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -174,7 +175,8 @@ sys.exit(response.get('exit', 0))
         file_mode = stat.S_IMODE(cfg_path.stat().st_mode)
         self.assertEqual(parent_mode, 0o700)
         self.assertEqual(file_mode, 0o600)
-        self.assertEqual(cfg_path.read_text(), f'PEXO_API_KEY="{SYNTHETIC_KEY}"\n')
+        self.assertEqual(parsed['client'], 'cli')
+        self.assertEqual(cfg_path.read_text(), f'PEXO_API_KEY="{SYNTHETIC_KEY}"\nPEXO_CLIENT="cli"\n')
 
     def test_configure_preserves_existing_parent_dir_permissions_and_other_settings(self):
         shared_dir = self.dir / 'existing_dir'
@@ -208,7 +210,8 @@ sys.exit(response.get('exit', 0))
             '# Team comment\n'
             'PEXO_BASE_URL="https://www.pexo.ai"\n'
             f'PEXO_API_KEY="{SYNTHETIC_KEY_2}"\n'
-            'PEXO_UPLOAD_TIMEOUT=900\n',
+            'PEXO_UPLOAD_TIMEOUT=900\n'
+            'PEXO_CLIENT="cli"\n',
         )
 
     def test_configure_rejects_host_env_conflicts_and_non_prod_base_url_with_exit_3(self):
@@ -339,7 +342,7 @@ sys.exit(response.get('exit', 0))
             pty_output = ''.join(output_chunks)
             self.assertEqual(rc, 0, pty_output)
             self.assertNotIn(SYNTHETIC_KEY, pty_output)
-            self.assertEqual(cfg_path.read_text(), f'PEXO_API_KEY="{SYNTHETIC_KEY}"\n')
+            self.assertEqual(cfg_path.read_text(), f'PEXO_API_KEY="{SYNTHETIC_KEY}"\nPEXO_CLIENT="cli"\n')
         finally:
             if slave_fd != -1:
                 os.close(slave_fd)
@@ -374,18 +377,81 @@ sys.exit(response.get('exit', 0))
                 self.assertTrue(doc['ok'])
                 self.assertEqual(doc['nextAction'], 'READY')
                 api_call = self.calls()[-1]
-                self.assertIn('user-agent = "pexo-agent-skill/0.4.0 (doctor)"', api_call['curl_config'])
+                self.assertIn('user-agent = "pexo-agent-skill/0.4.0 (doctor; client=cli)"', api_call['curl_config'])
                 # Ensure Authorization header was NOT exposed in CLI args
                 self.assertFalse(any(SYNTHETIC_KEY in a for a in api_call['args']))
 
-        # Verify business scripts use standard non-doctor User-Agent
+        # Verify business scripts use standard non-doctor User-Agent with client=<PEXO_CLIENT>
         self.requests.unlink(missing_ok=True)
         self.set_route('/api/biz/projects?page=1&page_size=20', {'code': 200, 'data': {'projects': []}})
         list_res = self.run_script('pexo-project-list.sh')
         self.assertEqual(list_res.returncode, 0, list_res.stderr)
         biz_call = self.calls()[-1]
-        self.assertIn('user-agent = "pexo-agent-skill/0.4.0"', biz_call['curl_config'])
-        self.assertNotIn('(doctor)', biz_call['curl_config'])
+        self.assertIn('user-agent = "pexo-agent-skill/0.4.0 (client=cli)"', biz_call['curl_config'])
+        self.assertNotIn('doctor;', biz_call['curl_config'])
+
+    def test_client_attribution_flag_persistence_path_inference_and_user_agents(self):
+        cfg_path = self.dir / 'home/.pexo/config'
+        self.set_route('', {}, status=200)
+        self.set_route('/api/biz/projects?page_size=1', {'code': 200, 'data': {'projects': []}})
+        self.set_route('/api/biz/projects?page=1&page_size=20', {'code': 200, 'data': {'projects': []}})
+
+        # 1. Invalid --client is rejected with exit 2
+        bad = self.run_script('pexo-configure.sh', '--stdin', '--client', 'unknown-ide', stdin_text=SYNTHETIC_KEY + '\n')
+        self.assertEqual(bad.returncode, 2)
+        self.assertFalse(cfg_path.exists())
+
+        # 2. Explicit --client distinguishes codex vs grok sharing ~/.agents/skills/pexo-agent
+        for client_id in ('claude-code', 'codex', 'grok', 'openclaw', 'cli'):
+            with self.subTest(client_id=client_id):
+                res = self.run_script(
+                    'pexo-configure.sh', '--stdin', '--client', client_id, '--json',
+                    stdin_text=SYNTHETIC_KEY + '\n',
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(json.loads(res.stdout)['client'], client_id)
+                self.assertIn(f'PEXO_CLIENT="{client_id}"', cfg_path.read_text())
+
+                self.requests.unlink(missing_ok=True)
+                doc_res = self.run_script('pexo-doctor.sh', '--json')
+                self.assertEqual(doc_res.returncode, 0, doc_res.stderr)
+                self.assertIn(
+                    f'user-agent = "pexo-agent-skill/0.4.0 (doctor; client={client_id})"',
+                    self.calls()[-1]['curl_config'],
+                )
+
+                self.requests.unlink(missing_ok=True)
+                biz_res = self.run_script('pexo-project-list.sh')
+                self.assertEqual(biz_res.returncode, 0, biz_res.stderr)
+                self.assertIn(
+                    f'user-agent = "pexo-agent-skill/0.4.0 (client={client_id})"',
+                    self.calls()[-1]['curl_config'],
+                )
+
+        # 3. Directory auto-inference when --client is omitted (.claude / .codex / .cursor / .openclaw)
+        for folder, expected_client in (
+            ('.claude', 'claude-code'),
+            ('.codex', 'codex'),
+            ('.cursor', 'grok'),
+            ('.openclaw', 'openclaw'),
+        ):
+            with self.subTest(folder=folder):
+                host_scripts = self.dir / folder / 'skills/pexo-agent/scripts'
+                host_scripts.mkdir(parents=True, exist_ok=True)
+                for fname in ('_common.sh', 'pexo-configure.sh', 'pexo-doctor.sh', 'pexo-project-list.sh'):
+                    shutil.copy2(CLIENT / fname, host_scripts / fname)
+                inferred_cfg = self.dir / f'cfg_{expected_client}'
+                env = dict(self.env, PEXO_CONFIG=str(inferred_cfg))
+                proc = subprocess.run(
+                    ['bash', str(host_scripts / 'pexo-configure.sh'), '--stdin', '--json'],
+                    input=SYNTHETIC_KEY + '\n',
+                    text=True,
+                    capture_output=True,
+                    env=env,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(json.loads(proc.stdout)['client'], expected_client)
+                self.assertIn(f'PEXO_CLIENT="{expected_client}"', inferred_cfg.read_text())
 
     def test_doctor_catches_all_http_and_malformed_bff_failures_as_exit_1_single_json(self):
         self._write_valid_config()
