@@ -11,8 +11,8 @@ Run bundled scripts through Bash from the installed skill directory, for example
 
 Open **Settings → Agents & API** at `https://pexo.ai/home?account=agents` (any Free, Pro, Elite, or Max Pexo account can connect).
 
-- **Recommended (1-step agent setup):** Pick your agent tab (`Claude Code`, `Codex`, `Grok Build (Cursor)`, or `OpenClaw`), click **Create key & copy setup message** (or **Copy setup message**), and paste it into a private chat with your agent.
-- **Manual terminal setup:** In the **API keys** card, click **Copy key** (or **Create & copy key**) to copy only the raw `sk-...` key. Local agents on the same computer share `~/.pexo/config`.
+- **Recommended (agent chat setup):** If you have no API keys yet, click **Create key** first; select your agent (`Claude Code`, `Codex`, `Grok Build (Cursor)`, or `OpenClaw`), click **Copy** in the **Agent Skill** setup prompt box, and paste it into a private chat with your agent.
+- **Manual terminal setup:** In the **API keys** card, click **Copy** on a key row (or **Create key** if you have no keys yet) to copy only the raw `sk-...` key. Local agents on the same computer share `~/.pexo/config`.
 
 ### 2. Install or update the skill
 
@@ -84,7 +84,7 @@ Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. Neither `pexo-
 
 ### API key error (`401`)
 
-- `INVALID_API_KEY`: open `https://pexo.ai/home?account=agents` and copy a valid setup message (or raw key via **Copy key** for manual terminal setup — never copy masked `sk-xxx•••` dots).
+- `INVALID_API_KEY`: open `https://pexo.ai/home?account=agents` and copy a valid setup prompt via **Copy** in **Agent Skill** (or raw key via **Copy** on a key row in **API keys** for manual terminal setup — never copy masked `sk-xxx•••` dots).
 - `INTERNAL_ERROR` on `401`: temporary proxy/BFF error; wait a moment and retry without rotating your key.
 
 ### `curl`, `jq`, or `file` not found

@@ -1,10 +1,10 @@
 # Install Pexo Skills (`v0.4.0`)
 
-## Recommended: 1-Step Setup from Pexo
+## Recommended: Quick Setup from Pexo
 
-1. Open **Settings → Agents & API** at <https://pexo.ai/home?account=agents>.
-2. Pick your agent tab (**Claude Code**, **Codex**, **Grok Build (Cursor)**, or **OpenClaw**) and click **Create key & copy setup message** (or **Copy setup message**).
-3. Paste the message into a **private chat** with your trusted agent. Your agent will install or update Pexo, save your key safely via `pexo-configure.sh --stdin`, and run `pexo-doctor.sh --json`.
+1. Open **Settings → Agents & API** at <https://pexo.ai/home?account=agents> (click **Create key** first if you have no API keys yet).
+2. Select your agent (**Claude Code**, **Codex**, **Grok Build (Cursor)**, or **OpenClaw**) and click **Copy** in the setup prompt box.
+3. Paste the message into a **private chat** with your trusted agent. Your agent will install or update Pexo, save your key safely via `pexo-configure.sh --stdin --client <agent>`, and run `pexo-doctor.sh --json`.
 
 Full guide & troubleshooting: <https://pexo.ai/guide/ai-agents>
 
@@ -35,7 +35,7 @@ Run all 3 steps in the **same terminal session** (requires `bash`, `curl`, `jq`,
 
 ### 2. Save your raw API key privately
 
-In **Settings → Agents & API** (<https://pexo.ai/home?account=agents>), click **Copy key** (or **Create & copy key**) in the **API keys** card and paste *only* the raw `sk-...` key when prompted:
+In **Settings → Agents & API** (<https://pexo.ai/home?account=agents>), click **Copy** on a key row in the **API keys** card (or **Create key** if you have no keys yet) and paste *only* the raw `sk-...` key when prompted:
 
 ```bash
 test -n "${dir:-}" && bash "$dir/scripts/pexo-configure.sh" --prompt

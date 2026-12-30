@@ -19,9 +19,9 @@ Compatible with [Claude Code](https://claude.ai/code), [OpenAI Codex](https://op
 
 ## Quick Start
 
-### Recommended: 1-Step Setup from Pexo
+### Recommended: Quick Setup from Pexo
 
-Open **[Settings → Agents & API](https://pexo.ai/home?account=agents)**, select your agent tab (`Claude Code`, `Codex`, `Grok Build (Cursor)`, or `OpenClaw`), click **Create key & copy setup message** (or **Copy setup message**), and paste it into a private chat with your agent.
+Open **[Settings → Agents & API](https://pexo.ai/home?account=agents)** (click **Create key** first if you do not have an API key yet), select your agent (`Claude Code`, `Codex`, `Grok Build (Cursor)`, or `OpenClaw`), click **Copy** in the setup prompt box, and paste it into a private chat with your agent.
 
 Full guide & troubleshooting: **[pexo.ai/guide/ai-agents](https://pexo.ai/guide/ai-agents)**
 

@@ -5,7 +5,7 @@ Read `API.md` for the protocol and command reference, and see `https://pexo.ai/g
 - A successful chat or interaction receipt means accepted, not finished. Wait **20 seconds** for the first poll after `pexo-chat.sh` or `pexo-interact.sh` (`60 seconds` per poll while approved media batches are rendering).
 - HTTP failures are printed to stderr with `httpCode`, `message` and available backend details.
 - `pexo-configure.sh` exit `3`: an exported `PEXO_API_KEY` (including an empty export) or a non-production `PEXO_BASE_URL` in your environment or existing config file would override or redirect your key. Clear the reported override (or pass `--allow-custom-base-url` when intentionally using `test2`) and re-run.
-- `401 INVALID_API_KEY`: check that the full key was copied via **Copy setup message** (or **Copy key** for manual terminal setup, never masked dots) from `https://pexo.ai/home?account=agents` and has not been deleted.
+- `401 INVALID_API_KEY`: check that the full key was copied via **Copy** in **Agent Skill** (or **Copy** on a key row in **API keys** for manual terminal setup, never masked dots) from `https://pexo.ai/home?account=agents` and has not been deleted.
 - `401 INTERNAL_ERROR`: temporary BFF/proxy failure before authentication finished; wait briefly and retry without rotating your key.
 - `401` with “API key authentication is not allowed for this endpoint”: the server's route policy does not allow this operation. Report the endpoint; do not silently switch sessions or rotate keys.
 - Unknown project runtime, `project_runtime_mismatch`, or a missing native route/receipt: check the project and deployment routes. Never retry a write on the other protocol.
