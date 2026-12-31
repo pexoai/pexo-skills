@@ -1,68 +1,93 @@
 # Setup Checklist
 
-This guide covers first-time setup and environment diagnostics for the pexo-video skill.
+This guide covers first-time installation, safe API key configuration, and environment diagnostics for the Pexo agent skill (`v0.4.0`).
+
+Run bundled scripts through Bash from the installed skill directory, for example
+`bash "$SKILL_ROOT/scripts/pexo-doctor.sh" --json`.
 
 ## Quick Start
 
-### 1. Create config file
+### 1. Get your setup message or API key
+
+Open **Settings → Agents & API** at `https://pexo.ai/home?account=agents` (any Free, Pro, Elite, or Max Pexo account can connect).
+
+- **Recommended (agent chat setup):** If you have no API keys yet, click **Create key** first; select your agent (`Claude Code`, `Codex`, `Grok Build (Cursor)`, or `OpenClaw`), click **Copy** in the **Agent Skill** setup prompt box, and paste it into a private chat with your agent.
+- **Manual terminal setup:** In the **API keys** card, click **Copy** on a key row (or **Create key** if you have no keys yet) to copy only the raw `sk-...` key. Local agents on the same computer share `~/.pexo/config`.
+
+### 2. Install or update the skill
+
+- **Claude Code:**
+  ```bash
+  npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a claude-code -y
+  dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/pexo-agent"
+  ```
+- **Codex:**
+  ```bash
+  npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a codex -y
+  dir="$HOME/.agents/skills/pexo-agent"
+  ```
+- **Grok Build (Cursor):**
+  ```bash
+  npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a grok -y
+  dir="$HOME/.agents/skills/pexo-agent"
+  ```
+- **OpenClaw (`info -> install / update / reuse`):**
+  ```bash
+  unset dir
+  info_out=$(openclaw skills info pexo-agent --json 2>&1) && info_rc=0 || info_rc=$?
+  if [ "$info_rc" -eq 0 ]; then
+    if ! base=$(printf "%s" "$info_out" | jq -er 'select(.clawhub.ownerHandle == "pexo" and .clawhub.slug == "pexo-video-agent") | .baseDir') || [ -z "$base" ]; then
+      echo "Conflicting non-official pexo-agent skill source" >&2
+      false
+    elif [ -f "$base/scripts/pexo-configure.sh" ] && [ -f "$base/scripts/pexo-doctor.sh" ]; then
+      dir="$base"
+    else
+      dir=$(openclaw skills update @pexo/pexo-video-agent --json | jq -er 'select(.ok == true and .results[0].ok == true) | .results[0].targetDir')
+    fi
+  elif printf "%s" "$info_out" | grep -qi "not found"; then
+    dir=$(openclaw skills install @pexo/pexo-video-agent --json | jq -er 'select(.ok == true) | .targetDir')
+  else
+    printf "%s\n" "$info_out" >&2
+    false
+  fi
+  ```
+
+Verify `$dir/SKILL.md`, `$dir/scripts/pexo-configure.sh`, and `$dir/scripts/pexo-doctor.sh` exist before configuring credentials.
+
+### 3. Save your API key safely (`pexo-configure.sh`)
+
+- **From an agent script (via stdin — never pass keys in CLI flags or echo them):**
+  ```bash
+  printf '%s\n' "$pexo_api_key" | bash "$dir/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
+  ```
+- **From your own interactive terminal (hidden prompt):**
+  ```bash
+  bash "$dir/scripts/pexo-configure.sh" --prompt
+  ```
+
+`pexo-configure.sh` writes `PEXO_API_KEY` (and `PEXO_CLIENT`) atomically with `0600` file permissions, preserves comments and other `PEXO_*` settings, leaves existing parent directory permissions unchanged (setting `0700` only when creating a new directory), and exits with code `3` without modifying the file if an exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL` would conflict. When a custom `PEXO_CONFIG` path is specified for a session, pass the same `PEXO_CONFIG` to `pexo-doctor.sh` and every subsequent `pexo-*.sh` script call.
+
+### 4. Run diagnostics (`pexo-doctor.sh`)
 
 ```bash
-mkdir -p ~/.pexo
-cat > ~/.pexo/config << 'EOF'
-PEXO_BASE_URL="https://pexo.ai"
-PEXO_API_KEY="sk-<your-api-key>"
-EOF
+bash "$dir/scripts/pexo-doctor.sh" --json
 ```
 
-Get your API key at: https://pexo.ai
-
-- If you do not have an account:
-  Go to https://pexo.ai and sign up. During registration, you will be asked for an invite code.
-  Use invite code: **7M7TJS**
-  New users receive bonus credits upon registration — enough to try out video generation right away.
-- If you are already logged in:
-  click the top-right avatar → `API Keys` → `Create Key`, then copy the new key.
-
-### 2. Run diagnostics
-
-```bash
-pexo-doctor.sh
-```
-
-This checks:
-- Config file exists and is readable
-- `PEXO_BASE_URL` and `PEXO_API_KEY` are set
-- `curl`, `jq`, and `file` are installed
-- Network connectivity to Pexo servers
-- API key is valid (attempts to list projects)
-
-Fix any issues reported before using other scripts.
-
-### 3. Verify
-
-```bash
-pexo-project-list.sh
-```
-
-If this returns a JSON list (even if empty), setup is complete.
+Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. Neither `pexo-doctor.sh` nor `pexo-project-list.sh` consumes generation credits.
 
 ## Troubleshooting Setup Issues
 
-### "Set PEXO_BASE_URL in ~/.pexo/config or env"
+### Conflicting environment variable or non-production `PEXO_BASE_URL` (exit 3)
 
-Config file is missing or doesn't contain the required variables. Create it per step 1 above.
+- If `PEXO_API_KEY` is exported in your shell or agent host environment (including `export PEXO_API_KEY=""`), run `unset PEXO_API_KEY` and re-run `pexo-configure.sh`.
+- If `PEXO_BASE_URL` in your environment or existing config file points to a non-production origin, run `unset PEXO_BASE_URL` or remove that line from `~/.pexo/config` and re-run `pexo-configure.sh`.
 
-### "Set PEXO_API_KEY in ~/.pexo/config or env"
+### API key error (`401`)
 
-Same as above — the API key line is missing from the config file.
+- `INVALID_API_KEY`: open `https://pexo.ai/home?account=agents` and copy a valid setup prompt via **Copy** in **Agent Skill** (or raw key via **Copy** on a key row in **API keys** for manual terminal setup — never copy masked `sk-xxx•••` dots).
+- `INTERNAL_ERROR` on `401`: temporary proxy/BFF error; wait a moment and retry without rotating your key.
 
-### API key invalid (401 Unauthenticated)
-
-Your API key may be expired or incorrect. Log in at https://pexo.ai to generate a new one. Replace the value in `~/.pexo/config`.
-
-### curl, jq, or file not found
-
-Install the missing dependency:
+### `curl`, `jq`, or `file` not found
 
 ```bash
 # macOS (file is usually preinstalled)
@@ -75,19 +100,13 @@ apt-get install -y curl jq file
 yum install -y curl jq file
 ```
 
-### Network connectivity failure
-
-If `pexo-doctor.sh` reports a connectivity issue:
-- Check if your server can reach `pexo.ai` (e.g. `curl -I https://pexo.ai`)
-- Check firewall rules for outbound HTTPS (port 443)
-- If behind a proxy, configure `http_proxy`/`https_proxy` environment variables
-
 ## Environment Variables
 
-All scripts read `~/.pexo/config` automatically. You can also override via environment variables:
+All scripts read `~/.pexo/config` as data (never executed as shell code). Explicit environment variables take precedence over config file entries.
 
 | Variable | Description | Required |
 |---|---|---|
-| `PEXO_BASE_URL` | Pexo API base URL | Yes |
+| `PEXO_BASE_URL` | API origin: `https://pexo.ai` (default) | No |
 | `PEXO_API_KEY` | Your Pexo API key (starts with `sk-`) | Yes |
 | `PEXO_CONFIG` | Custom path to config file (default: `~/.pexo/config`) | No |
+| `PEXO_BILLING_CONFIRMATION_MODE` | Credit confirmation mode: `always` (default), `threshold`, or `never`. When the user asks to confirm before every charge, pass `--billing-confirmation-mode always` and confirm `Ask every time` is saved in Pexo web `Settings → Preferences` | No |

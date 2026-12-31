@@ -5,9 +5,43 @@
 set -euo pipefail
 umask 077
 
+_PEXO_SKILL_VERSION="0.4.0"
 _PEXO_CONFIG="${PEXO_CONFIG:-$HOME/.pexo/config}"
 _PEXO_PRODUCTION_BASE_URL="https://pexo.ai"
 _PEXO_REQUESTED_BASE_URL="${PEXO_BASE_URL:-}"
+
+_pexo_infer_client_from_path() {
+  local script_path="${1:-${BASH_SOURCE[0]:-}}"
+  local resolved_dir=""
+  if [[ -n "$script_path" ]]; then
+    resolved_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd -P || dirname "$script_path")
+  fi
+  case "/${resolved_dir}/" in
+    */.claude/*) printf 'claude-code' ;;
+    */.codex/*) printf 'codex' ;;
+    */.cursor/*) printf 'grok' ;;
+    */.openclaw/*) printf 'openclaw' ;;
+    *) printf 'cli' ;;
+  esac
+}
+
+pexo_resolve_client() {
+  local candidate="${PEXO_CLIENT:-}"
+  case "$candidate" in
+    claude-code|codex|grok|openclaw|cli)
+      printf '%s' "$candidate"
+      ;;
+    *)
+      _pexo_infer_client_from_path "${BASH_SOURCE[0]:-}"
+      ;;
+  esac
+}
+
+pexo_default_user_agent() {
+  printf 'pexo-agent-skill/%s (client=%s)' "$_PEXO_SKILL_VERSION" "$(pexo_resolve_client)"
+}
+
+_PEXO_USER_AGENT="${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}"
 
 _pexo_trim() {
   local value="${1:-}"
@@ -26,6 +60,9 @@ _pexo_set_config_default() {
       ;;
     PEXO_API_KEY)
       [[ -n "${PEXO_API_KEY+x}" ]] || export PEXO_API_KEY="$value"
+      ;;
+    PEXO_CLIENT)
+      [[ -n "${PEXO_CLIENT+x}" ]] || export PEXO_CLIENT="$value"
       ;;
     PEXO_BILLING_CONFIRMATION_MODE)
       [[ -n "${PEXO_BILLING_CONFIRMATION_MODE+x}" ]] || export PEXO_BILLING_CONFIRMATION_MODE="$value"
@@ -96,20 +133,33 @@ pexo_load_config() {
   done < "$config_file"
 }
 
-pexo_load_config "$_PEXO_CONFIG"
+# Keep credentials strictly on official Pexo production origins.
+pexo_is_official_base_url() {
+  local candidate="${1%/}"
+  case "$candidate" in
+    https://pexo.ai|https://www.pexo.ai) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
-# Keep credentials on Pexo origins; the native client can also target test2.
 pexo_select_base_url() {
   local requested="${_PEXO_REQUESTED_BASE_URL:-$_PEXO_PRODUCTION_BASE_URL}"
   requested="${requested%/}"
-  case "$requested" in
-    https://pexo.ai|https://test2.pexo.ai) ;;
-    *) printf 'Unsupported Pexo API origin: %s\n' "$requested" >&2; return 2 ;;
-  esac
+  if ! pexo_is_official_base_url "$requested"; then
+    printf 'Unsupported Pexo API origin: %s\n' "$requested" >&2
+    return 2
+  fi
   export PEXO_BASE_URL="$requested"
-  readonly PEXO_BASE_URL
+  if [[ "${_PEXO_SKIP_READONLY_BASE_URL:-0}" != "1" ]]; then
+    readonly PEXO_BASE_URL
+  fi
 }
-pexo_select_base_url
+
+if [[ "${_PEXO_SKIP_AUTO_INIT:-0}" != "1" ]]; then
+  pexo_load_config "$_PEXO_CONFIG"
+  pexo_select_base_url
+  _PEXO_USER_AGENT="${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}"
+fi
 
 _PEXO_CONNECT_TIMEOUT="${PEXO_CONNECT_TIMEOUT:-10}"
 _PEXO_REQUEST_TIMEOUT="${PEXO_REQUEST_TIMEOUT:-60}"
@@ -120,11 +170,11 @@ pexo_resolve_billing_confirmation_mode() {
   local mode="${override:-${PEXO_BILLING_CONFIRMATION_MODE:-always}}"
 
   case "$mode" in
-    always|threshold)
+    always|threshold|never)
       printf '%s\n' "$mode"
       ;;
     *)
-      printf 'Invalid billing confirmation mode: %s (expected always or threshold)\n' "$mode" >&2
+      printf 'Invalid billing confirmation mode: %s (expected always, threshold, or never)\n' "$mode" >&2
       return 2
       ;;
   esac
@@ -177,14 +227,26 @@ pexo_require_config() {
   fi
 }
 
-_pexo_auth_header() {
-  printf 'Authorization: Bearer %s' "$PEXO_API_KEY"
+_pexo_escape_curl_cfg() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  printf '%s' "$s"
+}
+
+_pexo_curl_config() {
+  local ua="${1:-${_PEXO_USER_AGENT_OVERRIDE:-$(pexo_default_user_agent)}}"
+  local escaped_key escaped_ua
+  escaped_key=$(_pexo_escape_curl_cfg "$PEXO_API_KEY")
+  escaped_ua=$(_pexo_escape_curl_cfg "$ua")
+  printf 'header = "Authorization: Bearer %s"\nuser-agent = "%s"\n' "$escaped_key" "$escaped_ua"
 }
 
 pexo_tmp_dir() {
   local tmp_dir="${PEXO_TMP_DIR:-$HOME/.pexo/tmp}"
-  mkdir -p "$tmp_dir"
-  chmod 700 "$tmp_dir"
+  if [[ ! -d "$tmp_dir" ]]; then
+    (umask 077 && mkdir -p "$tmp_dir" && chmod 700 "$tmp_dir")
+  fi
   printf '%s\n' "$tmp_dir"
 }
 
@@ -288,11 +350,11 @@ _pexo_request_json() (
   body_file=$(mktemp)
   err_file=$(mktemp)
   trap 'rm -f "$body_file" "$err_file"' EXIT
-  local args=(-sS --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$_PEXO_REQUEST_TIMEOUT"
-    -X "$method" -H "$(_pexo_auth_header)" -H "Content-Type: application/json"
+  local args=(--config - -sS --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$_PEXO_REQUEST_TIMEOUT"
+    -X "$method" -H "Content-Type: application/json"
     -o "$body_file" -w '%{http_code}')
   [[ -z "$body" ]] || args+=(-d "$body")
-  if ! http_code=$(curl "${args[@]}" "$@" "${PEXO_BASE_URL}${path}" 2>"$err_file"); then
+  if ! http_code=$(_pexo_curl_config | curl "${args[@]}" "$@" "${PEXO_BASE_URL}${path}" 2>"$err_file"); then
     _pexo_emit_error 0 "" "$(cat "$err_file")"
     return 1
   fi
@@ -319,9 +381,45 @@ pexo_post() {
   _pexo_request_json POST "$path" "$body" "$@"
 }
 
+strip_valid_asset_tags() {
+  local text="$1"
+  printf '%s' "$text" \
+    | sed -E 's#<original-image>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-image># #g' \
+    | sed -E 's#<original-video>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-video># #g' \
+    | sed -E 's#<original-audio>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-audio># #g' \
+    | sed -E 's#<original-file>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-file># #g'
+}
+
+find_unwrapped_asset_ids() {
+  local text="$1"
+  printf '%s' "$text" \
+    | tr -cs 'A-Za-z0-9_' '\n' \
+    | awk '/^([0-9A-Z]{26}|a_[1-9A-HJ-NP-Za-km-z]{7,24})$/ && !seen[$0]++'
+}
+
+validate_message_asset_references() {
+  local text="$1"
+  local stripped invalid_refs joined
+
+  stripped=$(strip_valid_asset_tags "$text")
+  invalid_refs=$(find_unwrapped_asset_ids "$stripped")
+
+  if [[ -z "$invalid_refs" ]]; then
+    return 0
+  fi
+
+  joined=$(printf '%s\n' "$invalid_refs" | awk 'BEGIN { first = 1 } { printf("%s%s", first ? "" : ", ", $0); first = 0 }')
+  echo 'Error: asset IDs in <message> must be wrapped with <original-image>...</original-image>, <original-video>...</original-video>, <original-audio>...</original-audio>, or <original-file>...</original-file>.' >&2
+  printf 'Invalid asset reference(s): %s\n' "$joined" >&2
+  echo 'Example: pexo-chat.sh <project_id> "Use <original-file>a_xxx</original-file> as the reference document."' >&2
+  return 1
+}
+
 # Match the service's canonical document MIME, not file(1)'s ZIP / OLE guess.
 document_mime() {
-  case "$1" in
+  local lower
+  lower=$(printf '%s' "${1:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower" in
     *.txt) echo text/plain ;;
     *.md) echo text/markdown ;;
     *.csv) echo text/csv ;;
@@ -336,11 +434,13 @@ document_mime() {
 }
 
 detect_asset_type() {
-  case "$1" in
-    *.jpg|*.jpeg|*.png|*.webp|*.bmp|*.tiff|*.heic|*.heif) echo IMAGE ;;
-    *.mp4|*.mov|*.avi) echo VIDEO ;;
+  local lower
+  lower=$(printf '%s' "${1:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    *.jpg|*.jpeg|*.png|*.webp|*.bmp|*.tif|*.tiff|*.heic|*.heif|*.svg) echo IMAGE ;;
+    *.mp4|*.mov|*.webm|*.m4v|*.avi) echo VIDEO ;;
     *.mp3|*.wav|*.aac|*.m4a|*.ogg|*.flac) echo AUDIO ;;
-    *) if document_mime "$1" >/dev/null; then echo FILE; else echo UNKNOWN; fi ;;
+    *) if document_mime "$lower" >/dev/null; then echo FILE; else echo UNKNOWN; fi ;;
   esac
 }
 
@@ -352,16 +452,16 @@ mime_supported_for_asset_type() {
   local mime_type
   local asset_type="$2"
 
-  mime_type=$(echo "$1" | tr '[:upper:]' '[:lower:]')
+  mime_type=$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 
   case "${asset_type}:${mime_type}" in
-    IMAGE:image/jpeg|IMAGE:image/jpg|IMAGE:image/png|IMAGE:image/webp|IMAGE:image/tiff|IMAGE:image/bmp|IMAGE:image/heic|IMAGE:image/heif)
+    IMAGE:image/jpeg|IMAGE:image/jpg|IMAGE:image/png|IMAGE:image/webp|IMAGE:image/tiff|IMAGE:image/bmp|IMAGE:image/heic|IMAGE:image/heif|IMAGE:image/svg+xml)
       return 0
       ;;
-    VIDEO:video/mp4|VIDEO:video/x-msvideo|VIDEO:video/avi|VIDEO:video/quicktime)
+    VIDEO:video/mp4|VIDEO:video/x-msvideo|VIDEO:video/avi|VIDEO:video/quicktime|VIDEO:video/webm|VIDEO:video/x-m4v)
       return 0
       ;;
-    AUDIO:audio/mpeg|AUDIO:audio/wav|AUDIO:audio/wave|AUDIO:audio/aac|AUDIO:audio/mp4|AUDIO:audio/x-m4a|AUDIO:audio/ogg|AUDIO:audio/flac)
+    AUDIO:audio/mpeg|AUDIO:audio/wav|AUDIO:audio/wave|AUDIO:audio/x-wav|AUDIO:audio/aac|AUDIO:audio/mp4|AUDIO:audio/x-m4a|AUDIO:audio/ogg|AUDIO:audio/flac|AUDIO:audio/x-flac)
       return 0
       ;;
     *)

@@ -1,29 +1,21 @@
 # Troubleshooting
 
-Read `API.md` for the protocol and command reference.
+Read `API.md` for the protocol and command reference, and see `https://pexo.ai/guide/ai-agents` for the public troubleshooting guide.
 
-- A successful chat receipt means accepted, not finished. Poll status every 60 seconds.
+- A successful chat or interaction receipt means accepted, not finished. Wait **20 seconds** for the first poll after `pexo-chat.sh` or `pexo-interact.sh` (`60 seconds` per poll while approved media batches are rendering).
 - HTTP failures are printed to stderr with `httpCode`, `message` and available backend details.
-- `401 INVALID_API_KEY`: check the key belongs to the selected environment and has not been revoked.
-- `401` with “API key authentication is not allowed for this endpoint”: the server's route policy
-  does not allow this operation. This does not mean the key is invalid. Report the endpoint;
-  do not silently switch to a browser session or rotate keys.
-- Unknown project runtime, `project_runtime_mismatch`, or a missing native route/receipt:
-  check the project and the deployment's routes. Do not retry the write on the other protocol.
-- A timeout or lost acknowledgment does not prove a message was rejected. Native: reuse the
-  printed request ID and identical content if retrying admission. Legacy: check the project
-  before sending anything else; there is no request ID for a safe retry.
-- `FAILED` or legacy `RECONNECT`: inspect `error`, `execution.status` or `recentMessages` for
-  the applicable runtime. Report the failure and project link. Never submit “continue” automatically.
-- `CONFIRM`: ask permission for the exact current quote. Insufficient credits require a top-up
-  and a fresh quote read; an expired or changed quote requires fresh consent.
-- Quote decision timeout: read status first. The server may already have accepted the decision.
-- Asset `403`: access is denied or the signed URL expired. Fetch fresh metadata; do not claim
-  a download succeeded. `412`: the requested derivative is still processing; retry the read later.
-- Upload failures: check the selected file, extension and actual MIME type. Read the HTTP error
-  to distinguish upload credential, file transfer and finalization failures.
-- Config values are parsed as data, not shell code. Use `pexo-doctor.sh` for dependencies and auth.
-- Unsupported origin: only `https://pexo.ai` and `https://test2.pexo.ai` are accepted.
+- `pexo-configure.sh` exit `3`: an exported `PEXO_API_KEY` (including an empty export) or a non-production `PEXO_BASE_URL` in your environment or existing config file would override or redirect your key. Clear the reported override and re-run.
+- `401 INVALID_API_KEY`: check that the full key was copied via **Copy** in **Agent Skill** (or **Copy** on a key row in **API keys** for manual terminal setup, never masked dots) from `https://pexo.ai/home?account=agents` and has not been deleted.
+- `401 INTERNAL_ERROR`: temporary BFF/proxy failure before authentication finished; wait briefly and retry without rotating your key.
+- `401` with “API key authentication is not allowed for this endpoint”: the server's route policy does not allow this operation. Report the endpoint; do not silently switch sessions or rotate keys.
+- Unknown project runtime, `project_runtime_mismatch`, or a missing native route/receipt: check the project and deployment routes. Never retry a write on the other protocol.
+- A timeout or lost acknowledgment does not prove a message was rejected. Native: reuse the printed request ID and identical content if retrying admission. Legacy: inspect project state before sending anything else.
+- `INTERACT` / `AMBIGUOUS_INTERACTION`: present a single pending interaction verbatim and wait for the user before calling `pexo-interact.sh`. If multiple pending interactions exist (`AMBIGUOUS_INTERACTION`) or an execution remains paused without an answerable interaction after bounded re-reads, stop polling and share `${PEXO_BASE_URL}/project/<project_id>`.
+- `CONFIRM`, `INSUFFICIENT_CREDITS`, `409`, and `412`: ask permission for the exact current quote. When `sufficient == false` (without an eligible sample) or `failureReason == "INSUFFICIENT_CREDITS"`, present the returned `topUpUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=credits`) so the user can upgrade or buy credits, and wait for confirmation before polling again. On `409` (`quote_changed`) or `412` (sample eligibility expired), re-read `pexo-project-get.sh` and obtain fresh user consent — never auto-convert a failed `--claim-sample` request into a full-price approval. On decision timeout, check `pexo-project-get.sh` first.
+- Asset `403`:
+  - `DOWNLOAD_REQUIRES_PAID_PLAN`: always present **both** returned links to Free-plan users — `projectUrl` (`${PEXO_BASE_URL}/project/<project_id>`) to preview online and `upgradeUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=pricing`) to upgrade to `Pro`, `Elite`, or `Max` and unlock watermark-free HD downloads.
+  - `SIGNED_URL_EXPIRED_OR_DENIED`: `pexo-asset-get.sh` automatically refreshes an expired signed storage link once; if storage still denies access, open `${PEXO_BASE_URL}/project/<project_id>` or fetch fresh metadata without echoing signed query strings.
+- Asset `412`: the requested derivative is still processing; retry later.
+- Upload failures (`exit 2` or HTTP `400`): check supported extensions and byte limits (`svg <= 5 MB`, documents/images/audio `<= 50 MB`, videos `<= 500 MB`) and ensure every asset ID in `pexo-chat.sh` is wrapped in `<original-image|video|audio|file>...</original-...>`.
 
-Do not classify every failure as a credit problem. Preserve the backend error and apply its
-remediation. Purchase credits through the selected environment's `/home?billing=credits` page.
+Do not classify every failure as a credit problem. Preserve the backend error and apply its remediation. Manage plans and credits under **Settings → Plans & credits** on `https://pexo.ai/home`.

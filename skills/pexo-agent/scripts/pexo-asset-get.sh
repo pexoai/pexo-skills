@@ -21,7 +21,7 @@ Returns:
 
 Common errors:
   401  Invalid API key or auth failure
-  403  User is not entitled to download, or object storage denied download
+  403  DOWNLOAD_REQUIRES_PAID_PLAN (Free plan), permission denied, or SIGNED_URL_EXPIRED_OR_DENIED
   404  Asset not found, or asset does not belong to the project/user
   412  Asset derivative is still processing
   500  Backend/internal failure
@@ -66,11 +66,9 @@ fi
 pid="${positionals[0]}"
 aid="${positionals[1]}"
 
+# Stage 1: Fetch asset metadata (passes through standard 401/403/404 errors)
 asset=$(pexo_get "/api/biz/projects/${pid}/assets/${aid}")
 
-# Uploading assets have no stable download URL yet. Avoid turning the existing
-# metadata-only behavior into a download error while still using the explicit
-# download endpoint for all ready assets, including final videos.
 if [[ "$(echo "$asset" | jq -r '.assetStatus // empty')" == "UPLOADING" ]]; then
   echo "$asset" | jq '. + {url:null, localPath:null, withWatermark:null}'
   exit 0
@@ -81,7 +79,38 @@ if [[ "$with_watermark" == true ]]; then
   remove_watermark=false
 fi
 
-download=$(pexo_get "/api/biz/projects/${pid}/assets/${aid}/download-url?remove_watermark=${remove_watermark}")
+download_endpoint="/api/biz/projects/${pid}/assets/${aid}/download-url?remove_watermark=${remove_watermark}"
+
+# Stage 2: Request signed download URL; distinguish paid-plan entitlement 403 from other 403s
+fetch_download_meta() {
+  local dl_err_file dl_out dl_err
+  dl_err_file=$(mktemp)
+  if ! dl_out=$(pexo_get "$download_endpoint" 2>"$dl_err_file"); then
+    dl_err=$(cat "$dl_err_file")
+    rm -f "$dl_err_file"
+    if jq -e '.httpCode == 403 and (((.error // "") | ascii_downcase) == "download requires paid plan" or ((.message // "") | ascii_downcase | contains("download requires paid plan")))' >/dev/null 2>&1 <<<"$dl_err"; then
+      jq -nc \
+        --arg pid "$pid" \
+        --arg base "$PEXO_BASE_URL" \
+        '{
+          ok: false,
+          httpCode: 403,
+          code: "DOWNLOAD_REQUIRES_PAID_PLAN",
+          error: "DOWNLOAD_REQUIRES_PAID_PLAN",
+          projectUrl: ($base + "/project/" + $pid),
+          upgradeUrl: ($base + "/project/" + $pid + "?billing=pricing"),
+          message: ("Downloading watermark-free HD videos and project assets requires an active Pro, Elite, or Max subscription. Sign in to preview online at " + $base + "/project/" + $pid + " or upgrade your plan at " + $base + "/project/" + $pid + "?billing=pricing")
+        }' >&2
+    else
+      printf '%s\n' "$dl_err" >&2
+    fi
+    return 1
+  fi
+  rm -f "$dl_err_file"
+  printf '%s\n' "$dl_out"
+}
+
+download=$(fetch_download_meta) || exit 1
 download_url=$(echo "$download" | jq -r '.url // empty')
 with_watermark_result=$(echo "$download" | jq -c 'if has("withWatermark") then .withWatermark else null end')
 
@@ -102,17 +131,59 @@ fi
 local_path="${tmp_dir}/${aid}-${variant}-${safe_name}"
 part_path="${local_path}.part.$$"
 err_file=$(mktemp)
-http_code=""
-curl_status=0
 
-http_code=$(curl -sS -L \
-  --connect-timeout "$_PEXO_CONNECT_TIMEOUT" \
-  --max-time "$_PEXO_REQUEST_TIMEOUT" \
-  -o "$part_path" \
-  -w '%{http_code}' \
-  "$download_url" 2>"$err_file") || curl_status=$?
+download_from_storage() {
+  local target_url="$1"
+  local rc=0 code=""
+  code=$(curl -sS -L \
+    --connect-timeout "$_PEXO_CONNECT_TIMEOUT" \
+    --max-time "$_PEXO_REQUEST_TIMEOUT" \
+    -o "$part_path" \
+    -w '%{http_code}' \
+    "$target_url" 2>"$err_file") || rc=$?
+  printf '%s:%s' "$rc" "${code:-000}"
+}
 
-if [[ $curl_status -ne 0 && "${http_code:-0}" == "000" ]]; then
+# Stage 3: Download from signed storage URL; on 403 auto-refresh signed URL once
+status_pair=$(download_from_storage "$download_url")
+curl_status="${status_pair%%:*}"
+http_code="${status_pair#*:}"
+
+if [[ "$http_code" == "403" ]]; then
+  rm -f "$part_path"
+  if refreshed=$(fetch_download_meta); then
+    fresh_url=$(echo "$refreshed" | jq -r '.url // empty')
+    if [[ -n "$fresh_url" ]]; then
+      download_url="$fresh_url"
+      with_watermark_result=$(echo "$refreshed" | jq -c 'if has("withWatermark") then .withWatermark else null end')
+      : > "$err_file"
+      status_pair=$(download_from_storage "$download_url")
+      curl_status="${status_pair%%:*}"
+      http_code="${status_pair#*:}"
+    fi
+  else
+    rm -f "$err_file"
+    exit 1
+  fi
+fi
+
+if [[ "$http_code" == "403" ]]; then
+  rm -f "$part_path" "$err_file"
+  jq -nc \
+    --arg pid "$pid" \
+    --arg base "$PEXO_BASE_URL" \
+    '{
+      ok: false,
+      httpCode: 403,
+      code: "SIGNED_URL_EXPIRED_OR_DENIED",
+      error: "SIGNED_URL_EXPIRED_OR_DENIED",
+      projectUrl: ($base + "/project/" + $pid),
+      message: ("Signed download URL expired or was denied by storage after refresh. Open " + $base + "/project/" + $pid + " or request a fresh link.")
+    }' >&2
+  exit 1
+fi
+
+if [[ $curl_status -ne 0 && "${http_code:-000}" == "000" ]]; then
   err_text=$(cat "$err_file")
   rm -f "$part_path" "$err_file"
   _pexo_emit_error 0 "" "${err_text:-Failed to download asset from signed URL}"
@@ -120,8 +191,7 @@ fi
 
 if [[ ! "${http_code:-}" =~ ^2 ]]; then
   err_text=$(cat "$err_file")
-  rm -f "$part_path"
-  rm -f "$err_file"
+  rm -f "$part_path" "$err_file"
   _pexo_emit_error "${http_code:-0}" "" "${err_text:-Failed to download asset from signed URL}"
 fi
 
@@ -131,5 +201,6 @@ rm -f "$err_file"
 echo "$asset" | jq \
   --arg url "$download_url" \
   --arg localPath "$local_path" \
+  --arg projectUrl "${PEXO_BASE_URL}/project/${pid}" \
   --argjson withWatermark "$with_watermark_result" \
-  '. + {url:$url, localPath:$localPath, withWatermark:$withWatermark}'
+  '. + {url:$url, localPath:$localPath, projectUrl:$projectUrl, withWatermark:$withWatermark}'

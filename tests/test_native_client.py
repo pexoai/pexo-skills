@@ -478,7 +478,7 @@ sys.exit(response.get('exit',0))
         self.assertIn('401', result.stderr)
 
     def test_only_exact_affordable_pending_quote_can_be_approved(self):
-        self.native_project()
+        self.state([])
         path = QUOTE_PATH
         for quote in [self.quote(quoteId='changed'), self.quote(status='approved'), self.quote(sufficient=False)]:
             self.response(path, quote)
@@ -490,7 +490,7 @@ sys.exit(response.get('exit',0))
         self.assertEqual(self.calls()[-1]['body'], {'quoteId': 'quote', 'approve': True})
 
     def test_decline_is_possible_when_credits_are_insufficient(self):
-        self.native_project()
+        self.state([])
         path = QUOTE_PATH
         self.response(path, self.quote(sufficient=False))
         self.response(path, self.quote(status='declined'), 'POST')
