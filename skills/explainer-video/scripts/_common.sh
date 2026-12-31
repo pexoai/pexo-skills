@@ -133,14 +133,22 @@ pexo_load_config() {
   done < "$config_file"
 }
 
-# Keep credentials on Pexo origins; the native client can also target test2.
+# Keep credentials strictly on official Pexo production and test<N>.pexo.ai origins.
+pexo_is_official_base_url() {
+  local candidate="${1%/}"
+  if [[ "$candidate" == "https://pexo.ai" || "$candidate" == "https://www.pexo.ai" || "$candidate" =~ ^https://test[0-9]+\.pexo\.ai$ ]]; then
+    return 0
+  fi
+  return 1
+}
+
 pexo_select_base_url() {
   local requested="${_PEXO_REQUESTED_BASE_URL:-$_PEXO_PRODUCTION_BASE_URL}"
   requested="${requested%/}"
-  case "$requested" in
-    https://pexo.ai|https://www.pexo.ai|https://test2.pexo.ai) ;;
-    *) printf 'Unsupported Pexo API origin: %s\n' "$requested" >&2; return 2 ;;
-  esac
+  if ! pexo_is_official_base_url "$requested"; then
+    printf 'Unsupported Pexo API origin: %s\n' "$requested" >&2
+    return 2
+  fi
   export PEXO_BASE_URL="$requested"
   if [[ "${_PEXO_SKIP_READONLY_BASE_URL:-0}" != "1" ]]; then
     readonly PEXO_BASE_URL

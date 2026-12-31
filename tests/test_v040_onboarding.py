@@ -865,6 +865,121 @@ sys.exit(2)
                 for code in DEPRECATED_INVITE_CODES:
                     self.assertNotIn(code, content, f'Deprecated invite code {code} found in {file_path}')
 
+    def test_staging_base_url_and_isolated_pexo_config_end_to_end(self):
+        prod_cfg = self.dir / 'home/.pexo/config'
+        test4_cfg = self.dir / 'home/.pexo/config.test4'
+        prod_cfg.parent.mkdir(parents=True, exist_ok=True)
+        prod_original = f'# untouched production config\nPEXO_API_KEY="{SYNTHETIC_KEY}"\nPEXO_CLIENT="codex"\n'
+        prod_cfg.write_text(prod_original)
+        prod_cfg.chmod(0o600)
+
+        # 1. Reject non-official / third-party --base-url before touching disk
+        for bad_url in (
+            'https://evil.example.com',
+            'https://pexo.ai.evil.com',
+            'http://test4.pexo.ai',
+            'https://test4.pexo.ai/api',
+            'https://staging.pexo.ai',
+        ):
+            r_bad = self.run_script(
+                'pexo-configure.sh', '--stdin', '--client', 'claude-code', '--base-url', bad_url,
+                env_overrides={'PEXO_CONFIG': str(test4_cfg)},
+                stdin_text=SYNTHETIC_KEY_2 + '\n',
+            )
+            self.assertEqual(r_bad.returncode, 2, f'Expected exit 2 for {bad_url}')
+            self.assertFalse(test4_cfg.exists())
+
+        # 2. Reject conflicting exported PEXO_BASE_URL when --base-url is passed (exit 3)
+        r_conflict = self.run_script(
+            'pexo-configure.sh', '--stdin', '--client', 'claude-code', '--base-url=https://test4.pexo.ai',
+            env_overrides={'PEXO_CONFIG': str(test4_cfg), 'PEXO_BASE_URL': 'https://pexo.ai'},
+            stdin_text=SYNTHETIC_KEY_2 + '\n',
+        )
+        self.assertEqual(r_conflict.returncode, 3)
+        self.assertFalse(test4_cfg.exists())
+
+        # 3. Configure isolated config.test4 with --base-url https://test4.pexo.ai (no --allow-custom-base-url needed)
+        r_ok = self.run_script(
+            'pexo-configure.sh', '--stdin', '--client', 'claude-code', '--base-url', 'https://test4.pexo.ai/',
+             '--json',
+            env_overrides={'PEXO_CONFIG': str(test4_cfg)},
+            stdin_text=SYNTHETIC_KEY_2 + '\n',
+        )
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        summary = json.loads(r_ok.stdout)
+        self.assertEqual(summary['configPath'], str(test4_cfg))
+        self.assertEqual(summary['effectiveBaseUrl'], 'https://test4.pexo.ai')
+        self.assertEqual(summary['client'], 'claude-code')
+        self.assertEqual(stat.S_IMODE(test4_cfg.stat().st_mode), 0o600)
+        self.assertIn('PEXO_BASE_URL="https://test4.pexo.ai"', test4_cfg.read_text())
+        # Production ~/.pexo/config must remain 100% untouched!
+        self.assertEqual(prod_cfg.read_text(), prod_original)
+
+        # 4. Key rotation on config.test4 with --base-url succeeds, while running WITHOUT --base-url exits 3
+        r_no_flag = self.run_script(
+            'pexo-configure.sh', '--stdin',
+            env_overrides={'PEXO_CONFIG': str(test4_cfg)},
+            stdin_text=SYNTHETIC_KEY + '\n',
+        )
+        self.assertEqual(r_no_flag.returncode, 3)
+        r_rotate = self.run_script(
+            'pexo-configure.sh', '--stdin', '--client=openclaw', '--base-url=https://test4.pexo.ai',
+            env_overrides={'PEXO_CONFIG': str(test4_cfg)},
+            stdin_text=SYNTHETIC_KEY_2 + '\n',
+        )
+        self.assertEqual(r_rotate.returncode, 0, r_rotate.stderr)
+        self.assertEqual(test4_cfg.read_text().count('PEXO_BASE_URL='), 1)
+        self.assertEqual(prod_cfg.read_text(), prod_original)
+
+        # 5. End-to-end script calls with PEXO_CONFIG=config.test4 hit https://test4.pexo.ai and build test4 projectUrl
+        self.set_route('/', raw='ok', status=200)
+        self.set_route('/api/biz/projects?page_size=1', {'code': 200, 'data': {'list': []}})
+        self.set_route('/api/biz/projects', {'code': 200, 'data': {'projectId': 'proj_t4'}}, method='POST')
+        self.set_route('/api/biz/projects/proj_t4', {'code': 200, 'data': {'projectId': 'proj_t4', 'agentRuntime': 'native'}})
+        self.set_route(
+            f'{NATIVE_CHAT}?projectId=proj_t4',
+            {
+                'revision': 2,
+                'execution': {'executionId': 'exec_t4', 'projectId': 'proj_t4', 'status': 'paused'},
+                'items': [
+                    {
+                        'kind': 'interaction', 'status': 'pending', 'executionId': 'exec_t4',
+                        'payload': {'interaction': {
+                            'kind': 'question', 'interactionId': 'i1',
+                            'questions': [{'kind': 'text', 'questionId': 'q1', 'prompt': 'Q1?'}],
+                        }},
+                    },
+                    {
+                        'kind': 'interaction', 'status': 'pending', 'executionId': 'exec_t4',
+                        'payload': {'interaction': {
+                            'kind': 'question', 'interactionId': 'i2',
+                            'questions': [{'kind': 'text', 'questionId': 'q2', 'prompt': 'Q2?'}],
+                        }},
+                    },
+                ],
+            },
+        )
+        doc_res = self.run_script('pexo-doctor.sh', '--json', env_overrides={'PEXO_CONFIG': str(test4_cfg)})
+        self.assertEqual(doc_res.returncode, 0, doc_res.stderr)
+        doc_json = json.loads(doc_res.stdout)
+        self.assertTrue(doc_json['ok'])
+        self.assertEqual(doc_json['baseUrl'], 'https://test4.pexo.ai')
+        self.assertEqual(doc_json['configPath'], str(test4_cfg))
+
+        create_res = self.run_script('pexo-project-create.sh', 'test4 smoke', env_overrides={'PEXO_CONFIG': str(test4_cfg)})
+        self.assertEqual(create_res.returncode, 0, create_res.stderr)
+        self.assertEqual(create_res.stdout.strip(), 'proj_t4')
+
+        get_res = self.run_script('pexo-project-get.sh', 'proj_t4', env_overrides={'PEXO_CONFIG': str(test4_cfg)})
+        self.assertEqual(get_res.returncode, 1)
+        get_json = json.loads(get_res.stdout)
+        self.assertEqual(get_json['projectUrl'], 'https://test4.pexo.ai/project/proj_t4')
+
+        http_calls = [c for c in self.calls() if c['args'] != ['--version']]
+        self.assertGreaterEqual(len(http_calls), 4)
+        for call in http_calls:
+            self.assertTrue(call['url'].startswith('https://test4.pexo.ai'), f"Leaked non-test4 URL: {call['url']}")
+
 
 if __name__ == '__main__':
     unittest.main()

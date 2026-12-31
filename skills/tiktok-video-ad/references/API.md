@@ -14,8 +14,12 @@ deciding a credit confirmation. Selection is per project, not per account.
 
 An unknown runtime or failed project lookup stops the command. The client never switches
 protocols after an error or timeout. The default origin is `https://pexo.ai` (`https://www.pexo.ai`
-is also accepted). For `test2`, set `PEXO_BASE_URL=https://test2.pexo.ai` with a key from that
-environment (pass `--allow-custom-base-url` when configuring via `pexo-configure.sh`).
+is also accepted). Official test environments matching `https://test<N>.pexo.ai` (such as
+`https://test2.pexo.ai` or `https://test4.pexo.ai`) are also supported when configured with a key
+from that environment via `pexo-configure.sh --base-url https://test<N>.pexo.ai` (prefer an
+isolated `PEXO_CONFIG="$HOME/.pexo/config.test<N>"` file and pass the same `PEXO_CONFIG` on every
+subsequent `pexo-*.sh` call in the session so `~/.pexo/config` is untouched and all requests and
+`${PEXO_BASE_URL}/project/<project_id>` links stay on the same environment).
 
 Before sending data, obtain the user's consent to send their brief and selected files to Pexo.
 Relay their words verbatim; only add tags for files they selected. Do not search for extra files.

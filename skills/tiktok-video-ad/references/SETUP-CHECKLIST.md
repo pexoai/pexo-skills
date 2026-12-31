@@ -58,14 +58,16 @@ Verify `$dir/SKILL.md`, `$dir/scripts/pexo-configure.sh`, and `$dir/scripts/pexo
 
 - **From an agent script (via stdin — never pass keys in CLI flags or echo them):**
   ```bash
-  printf '%s\n' "$pexo_api_key" | bash "$dir/scripts/pexo-configure.sh" --stdin
+  printf '%s\n' "$pexo_api_key" | bash "$dir/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
+  # For an isolated official test environment (e.g. test4):
+  printf '%s\n' "$pexo_api_key" | PEXO_CONFIG="$HOME/.pexo/config.test4" bash "$dir/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw> --base-url https://test4.pexo.ai
   ```
 - **From your own interactive terminal (hidden prompt):**
   ```bash
   bash "$dir/scripts/pexo-configure.sh" --prompt
   ```
 
-`pexo-configure.sh` writes `PEXO_API_KEY` atomically with `0600` file permissions, preserves comments and other `PEXO_*` settings, leaves existing parent directory permissions unchanged (setting `0700` only when creating a new directory), and exits with code `3` without modifying the file if an exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL` would conflict.
+`pexo-configure.sh` writes `PEXO_API_KEY` (plus `PEXO_CLIENT` and any explicit official `--base-url`) atomically with `0600` file permissions, preserves comments and other `PEXO_*` settings, leaves existing parent directory permissions unchanged (setting `0700` only when creating a new directory), and exits with code `3` without modifying the file if an exported `PEXO_API_KEY` or unconfirmed non-production `PEXO_BASE_URL` would conflict. When an isolated `PEXO_CONFIG` path is used for a session, pass the same `PEXO_CONFIG` to `pexo-doctor.sh` and every subsequent `pexo-*.sh` script call.
 
 ### 4. Run diagnostics (`pexo-doctor.sh`)
 
@@ -80,7 +82,7 @@ Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. Neither `pexo-
 ### Conflicting environment variable or non-production `PEXO_BASE_URL` (exit 3)
 
 - If `PEXO_API_KEY` is exported in your shell or agent host environment (including `export PEXO_API_KEY=""`), run `unset PEXO_API_KEY` and re-run `pexo-configure.sh`.
-- If `PEXO_BASE_URL` in your environment or existing config file points to a non-production origin (such as `https://test2.pexo.ai`), clear that override first (or pass `--allow-custom-base-url` when intentionally targeting `test2`).
+- If `PEXO_BASE_URL` in your environment or existing config file points to a non-production origin (such as `https://test2.pexo.ai` or `https://test4.pexo.ai`), clear that override first (or pass `--base-url https://test<N>.pexo.ai` / `--allow-custom-base-url` when intentionally targeting an official test origin).
 
 ### API key error (`401`)
 
@@ -106,7 +108,7 @@ All scripts read `~/.pexo/config` as data (never executed as shell code). Explic
 
 | Variable | Description | Required |
 |---|---|---|
-| `PEXO_BASE_URL` | API origin: `https://pexo.ai` (default) or `https://test2.pexo.ai` | No |
+| `PEXO_BASE_URL` | API origin: `https://pexo.ai` (default) or official `https://test<N>.pexo.ai` (e.g. `https://test2.pexo.ai`, `https://test4.pexo.ai`) | No |
 | `PEXO_API_KEY` | Your Pexo API key (starts with `sk-`) | Yes |
-| `PEXO_CONFIG` | Custom path to config file (default: `~/.pexo/config`) | No |
+| `PEXO_CONFIG` | Custom path to config file (default: `~/.pexo/config`; e.g. `~/.pexo/config.test4` for isolated test sessions) | No |
 | `PEXO_BILLING_CONFIRMATION_MODE` | Credit confirmation mode: `always` (default), `threshold`, or `never`. When the user asks to confirm before every charge, pass `--billing-confirmation-mode always` and confirm `Ask every time` is saved in Pexo web `Settings → Preferences` | No |

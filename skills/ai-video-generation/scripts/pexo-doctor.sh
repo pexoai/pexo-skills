@@ -205,7 +205,7 @@ if [[ -n "${PEXO_API_KEY:-}" ]]; then
   api_key_ready=true
 else
   log_line "$FAIL PEXO_API_KEY is not set"
-  log_line "  Get your setup message at: https://pexo.ai/home?account=agents"
+  log_line "  Get your setup message at: ${PEXO_BASE_URL:-https://pexo.ai}/home?account=agents"
   record_check "api_key" "fail" "PEXO_API_KEY is not set"
   errors=$((errors + 1))
 fi

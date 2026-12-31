@@ -14,28 +14,29 @@ source "$(dirname "$0")/_common.sh"
 usage() {
   cat <<'EOF'
 Usage:
-  pexo-configure.sh --stdin [--client <claude-code|codex|grok|openclaw|cli>] [--allow-custom-base-url] [--json]
-  pexo-configure.sh --prompt [--client <claude-code|codex|grok|openclaw|cli>] [--allow-custom-base-url] [--json]
+  pexo-configure.sh --stdin [--client <claude-code|codex|grok|openclaw|cli>] [--base-url <origin>] [--allow-custom-base-url] [--json]
+  pexo-configure.sh --prompt [--client <claude-code|codex|grok|openclaw|cli>] [--base-url <origin>] [--allow-custom-base-url] [--json]
   pexo-configure.sh -h | --help
 
 Description:
-  Atomically configure PEXO_API_KEY (and PEXO_CLIENT attribution) in ~/.pexo/config
-  (or $PEXO_CONFIG) with 0600 permissions while preserving comments and other PEXO_* settings.
+  Atomically configure PEXO_API_KEY (and PEXO_CLIENT attribution / optional official PEXO_BASE_URL)
+  in ~/.pexo/config (or $PEXO_CONFIG) with 0600 permissions while preserving comments and other PEXO_* settings.
   Never pass API keys as positional arguments or command-line flags.
 
 Options:
   --stdin                    Read single-line API key from standard input
   --prompt                   Prompt interactively without terminal echo
   --client <id>              Persist PEXO_CLIENT (claude-code | codex | grok | openclaw | cli)
-  --allow-custom-base-url    Allow a non-production PEXO_BASE_URL (alias: --allow-non-prod)
+  --base-url <origin>        Persist an official Pexo origin (https://pexo.ai or https://test<N>.pexo.ai)
+  --allow-custom-base-url    Allow an existing non-production official PEXO_BASE_URL (alias: --allow-non-prod)
   --allow-non-prod           Alias for --allow-custom-base-url
   --json                     Emit a single JSON summary object on stdout
 
 Exit codes:
   0  Configuration saved
   1  Filesystem / permission failure
-  2  Invalid CLI usage or malformed API key input
-  3  Conflicting exported PEXO_API_KEY or non-production PEXO_BASE_URL override
+  2  Invalid CLI usage, unsupported --base-url, or malformed API key input
+  3  Conflicting exported PEXO_API_KEY / PEXO_BASE_URL or unconfirmed non-production PEXO_BASE_URL override
 EOF
 }
 
@@ -49,8 +50,18 @@ validate_client_id() {
   esac
 }
 
+validate_official_base_url() {
+  local normalized="${1%/}"
+  if [[ -n "$normalized" ]] && pexo_is_official_base_url "$normalized"; then
+    return 0
+  fi
+  printf "Error: invalid --base-url '%s' (expected https://pexo.ai, https://www.pexo.ai, or https://test<N>.pexo.ai).\n" "${1:-}" >&2
+  return 1
+}
+
 input_mode=""
 requested_client=""
+requested_base_url=""
 allow_custom_base_url=false
 json_output=false
 
@@ -87,6 +98,20 @@ while [[ $# -gt 0 ]]; do
       client_val="${1#--client=}"
       validate_client_id "$client_val" || exit 2
       requested_client="$client_val"
+      ;;
+    --base-url)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --base-url requires an official Pexo origin value." >&2
+        exit 2
+      fi
+      validate_official_base_url "$2" || exit 2
+      requested_base_url="${2%/}"
+      shift
+      ;;
+    --base-url=*)
+      base_url_val="${1#--base-url=}"
+      validate_official_base_url "$base_url_val" || exit 2
+      requested_base_url="${base_url_val%/}"
       ;;
     --allow-custom-base-url|--allow-non-prod)
       allow_custom_base_url=true
@@ -262,36 +287,45 @@ if [[ -n "$_HOST_HAD_API_KEY" && "$_HOST_API_KEY" != "$new_key" ]]; then
   exit 3
 fi
 
-# 2. Effective PEXO_BASE_URL verification (host env takes precedence over file, then default).
+# 2. Effective PEXO_BASE_URL verification (explicit --base-url, else host env, else file, else default).
 effective_base_url="https://pexo.ai"
 base_url_source="default"
-if [[ -n "$_HOST_HAD_BASE_URL" && -n "$_HOST_BASE_URL" ]]; then
-  effective_base_url="${_HOST_BASE_URL%/}"
-  base_url_source="environment variable PEXO_BASE_URL"
-elif [[ -n "$file_base_url" ]]; then
-  effective_base_url="${file_base_url%/}"
-  base_url_source="${target_path}:${file_base_url_line}"
-fi
-
-is_official_prod_url=false
-case "$effective_base_url" in
-  https://pexo.ai|https://www.pexo.ai)
-    is_official_prod_url=true
-    ;;
-esac
-
-if [[ "$is_official_prod_url" != true ]]; then
-  if [[ "$allow_custom_base_url" != true ]]; then
-    if [[ "$base_url_source" == "environment variable PEXO_BASE_URL" ]]; then
-      printf "Error: effective PEXO_BASE_URL (%s) from environment variable PEXO_BASE_URL is not official production (https://pexo.ai). Run 'unset PEXO_BASE_URL' or pass --allow-custom-base-url.\n" "$effective_base_url" >&2
-    else
-      printf "Error: effective PEXO_BASE_URL (%s) in %s (line %d) is not official production (https://pexo.ai). Remove or update that line in %s, or pass --allow-custom-base-url.\n" "$effective_base_url" "$target_path" "$file_base_url_line" "$target_path" >&2
-    fi
+if [[ -n "$requested_base_url" ]]; then
+  if [[ -n "$_HOST_HAD_BASE_URL" && -n "$_HOST_BASE_URL" && "${_HOST_BASE_URL%/}" != "$requested_base_url" ]]; then
+    printf "Error: PEXO_BASE_URL (%s) is exported in your current environment and would override %s (%s). Run 'unset PEXO_BASE_URL' in your environment and retry.\n" "$_HOST_BASE_URL" "$target_path" "$requested_base_url" >&2
     exit 3
   fi
-  if [[ ! "$effective_base_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
-    printf "Error: custom PEXO_BASE_URL must be an https:// origin: %s\n" "$effective_base_url" >&2
-    exit 3
+  effective_base_url="$requested_base_url"
+  base_url_source="--base-url"
+else
+  if [[ -n "$_HOST_HAD_BASE_URL" && -n "$_HOST_BASE_URL" ]]; then
+    effective_base_url="${_HOST_BASE_URL%/}"
+    base_url_source="environment variable PEXO_BASE_URL"
+  elif [[ -n "$file_base_url" ]]; then
+    effective_base_url="${file_base_url%/}"
+    base_url_source="${target_path}:${file_base_url_line}"
+  fi
+
+  is_official_prod_url=false
+  case "$effective_base_url" in
+    https://pexo.ai|https://www.pexo.ai)
+      is_official_prod_url=true
+      ;;
+  esac
+
+  if [[ "$is_official_prod_url" != true ]]; then
+    if [[ "$allow_custom_base_url" != true ]]; then
+      if [[ "$base_url_source" == "environment variable PEXO_BASE_URL" ]]; then
+        printf "Error: effective PEXO_BASE_URL (%s) from environment variable PEXO_BASE_URL is not official production (https://pexo.ai). Run 'unset PEXO_BASE_URL' or pass --allow-custom-base-url.\n" "$effective_base_url" >&2
+      else
+        printf "Error: effective PEXO_BASE_URL (%s) in %s (line %d) is not official production (https://pexo.ai). Remove or update that line in %s, or pass --allow-custom-base-url.\n" "$effective_base_url" "$target_path" "$file_base_url_line" "$target_path" >&2
+      fi
+      exit 3
+    fi
+    if ! pexo_is_official_base_url "$effective_base_url"; then
+      printf "Error: custom PEXO_BASE_URL must be an official Pexo https:// origin: %s\n" "$effective_base_url" >&2
+      exit 3
+    fi
   fi
 fi
 
@@ -349,9 +383,13 @@ fi
 tmp_file=$(umask 077 && mktemp "${target_path}.tmp.XXXXXX")
 replacement_line="PEXO_API_KEY=\"${new_key}\""
 client_line="PEXO_CLIENT=\"${resolved_client}\""
+base_url_line=""
+if [[ -n "$requested_base_url" ]]; then
+  base_url_line="PEXO_BASE_URL=\"${requested_base_url}\""
+fi
 
 if [[ -f "$target_path" ]]; then
-  awk -v repl="$replacement_line" -v crepl="$client_line" '
+  awk -v repl="$replacement_line" -v crepl="$client_line" -v brepl="$base_url_line" '
     /^[[:space:]]*(export[[:space:]]+)?PEXO_API_KEY[[:space:]]*=/ {
       if (!replaced) {
         print repl
@@ -366,6 +404,13 @@ if [[ -f "$target_path" ]]; then
       }
       next
     }
+    brepl != "" && /^[[:space:]]*(export[[:space:]]+)?PEXO_BASE_URL[[:space:]]*=/ {
+      if (!base_replaced) {
+        print brepl
+        base_replaced = 1
+      }
+      next
+    }
     { print $0 }
     END {
       if (!replaced) {
@@ -374,10 +419,17 @@ if [[ -f "$target_path" ]]; then
       if (!client_replaced) {
         print crepl
       }
+      if (brepl != "" && !base_replaced) {
+        print brepl
+      }
     }
   ' "$target_path" > "$tmp_file"
 else
-  printf '%s\n%s\n' "$replacement_line" "$client_line" > "$tmp_file"
+  if [[ -n "$base_url_line" ]]; then
+    printf '%s\n%s\n%s\n' "$replacement_line" "$client_line" "$base_url_line" > "$tmp_file"
+  else
+    printf '%s\n%s\n' "$replacement_line" "$client_line" > "$tmp_file"
+  fi
 fi
 
 chmod 600 "$tmp_file"

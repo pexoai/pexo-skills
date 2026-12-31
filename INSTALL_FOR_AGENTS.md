@@ -41,8 +41,9 @@ printf '%s\n' "$pexo_key" | bash "$dir/scripts/pexo-configure.sh" --stdin --clie
 ```
 
 - Never pass the key in command-line arguments, echo it in chat, or overwrite other settings manually.
-- Local agents on the same computer share `~/.pexo/config`.
-- If `pexo-configure.sh` exits `3` (conflicting exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL`), stop and explain how to clear the reported override.
+- Local agents on the same computer share `~/.pexo/config` by default.
+- If the user's setup prompt specifies an isolated `PEXO_CONFIG` path and `--base-url` (for example `PEXO_CONFIG="$HOME/.pexo/config.test4"` and `--base-url https://test4.pexo.ai`), pass that exact `PEXO_CONFIG` on Step 2, Step 3 (`pexo-doctor.sh`), and **every subsequent `pexo-*.sh` script call** in the session, and always build project links from `${PEXO_BASE_URL}/project/<project_id>` (or the script's `projectUrl`) so `~/.pexo/config` is untouched and all links match the active environment.
+- If `pexo-configure.sh` exits `3` (conflicting exported `PEXO_API_KEY` / `PEXO_BASE_URL` or unconfirmed non-production `PEXO_BASE_URL`), stop and explain how to clear the reported override.
 
 ## Step 3: Verify connection (`pexo-doctor.sh --json`)
 

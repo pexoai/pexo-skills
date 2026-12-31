@@ -8,7 +8,7 @@ description: >
   project status, clarifying interactions, and billing confirmations, and transfers only user-approved
   briefs and assets. Runs setup diagnostics, stores generated downloads locally,
   and requires shell, outbound HTTPS, and local file access. Authenticated
-  requests use https://pexo.ai or the explicitly configured https://test2.pexo.ai. No prompts to write, no models to choose.
+  requests use https://pexo.ai or an explicitly configured official Pexo test origin (such as https://test2.pexo.ai or https://test4.pexo.ai). No prompts to write, no models to choose.
   USE FOR: video production, AI video, make a video, product video,
   brand video, promotional clip, explainer video, short video,
   TikTok video, Instagram Reel, YouTube Short, product ad,
@@ -46,7 +46,7 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 ## Data, Permissions, and Cost
 
 - This Skill runs bundled shell scripts, reads only files the user explicitly selects,
-  connects to the configured Pexo production or test2 origin for authenticated API calls, uploads approved
+  connects to the configured Pexo production or official `test<N>.pexo.ai` origin for authenticated API calls, uploads approved
   briefs and assets, manages projects, interactions, and billing confirmations, runs diagnostics,
   and stores generated media under `~/.pexo/tmp` or `PEXO_TMP_DIR`.
 - Before the first external transmission in a session, tell the user that their brief,
@@ -61,13 +61,18 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 Resolve `SKILL_ROOT` to the directory containing this `SKILL.md`. Script names
 below are shorthand for `bash "$SKILL_ROOT/scripts/<script-name>"`.
 
+- **Session Config Isolation (`PEXO_CONFIG`)**: If the user's setup prompt specifies a dedicated `PEXO_CONFIG` path (for example `PEXO_CONFIG="$HOME/.pexo/config.test4"` to isolate an official staging environment without modifying `~/.pexo/config`), you **MUST** pass that exact `PEXO_CONFIG="<path>"` prefix on **every subsequent `pexo-*.sh` script invocation** in the conversation (`pexo-project-create.sh`, `pexo-project-list.sh`, `pexo-upload.sh`, `pexo-chat.sh`, `pexo-interact.sh`, `pexo-billing-confirm.sh`, `pexo-project-get.sh`, and `pexo-asset-get.sh`).
+- **Origin-Consistent Links**: Whenever sharing a project or guide link with the user, always use the `projectUrl` returned by the script or `${PEXO_BASE_URL}/project/<project_id>` (matching the active `baseUrl` from `pexo-doctor.sh --json`, e.g., `https://test4.pexo.ai/project/<project_id>` on `test4`) — never hardcode `https://pexo.ai/project/...`.
+
 ## Prerequisites & Safe Configuration
 
-Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). Local agents on the same computer share `~/.pexo/config`.
+Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`, or `${PEXO_BASE_URL}/home?account=agents` on an official `https://test<N>.pexo.ai` test environment). Local agents on the same computer share `~/.pexo/config` unless an isolated `PEXO_CONFIG` path is specified.
 
 - **Agent-driven setup (piped via stdin — never pass keys in CLI flags or echo them in chat):**
   ```bash
-  printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin
+  printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
+  # For an isolated official test environment (e.g. test4), pass PEXO_CONFIG and --base-url:
+  printf '%s\n' "$pexo_key" | PEXO_CONFIG="$HOME/.pexo/config.test4" bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw> --base-url https://test4.pexo.ai
   ```
 - **Manual interactive terminal setup (prompts without echo):**
   ```bash
@@ -137,7 +142,7 @@ Your only addition to the user's message is asset tags for uploaded files. Every
 After Pexo is configured and verified for the first time, reply in the user's language to confirm readiness (noting if their client needs a fresh chat session to load newly installed skills):
 
 > ✅ Pexo is connected and ready!
-> 📖 Guide: https://pexo.ai/guide/ai-agents
+> 📖 Guide: ${PEXO_BASE_URL}/guide/ai-agents
 > Tell me what video you'd like to make first.
 
 ---
