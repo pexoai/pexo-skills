@@ -5,10 +5,19 @@ source "$(dirname "$0")/_common.sh"
 usage() {
   cat <<'HELP'
 Usage: pexo-chat.sh <project_id> <message> [--choice <asset_id>]
-       [--billing-confirmation-mode always|threshold] [--request-id <id>] [--timeout <seconds>]
+       [--billing-confirmation-mode always|threshold|never] [--request-id <id>] [--timeout <seconds>]
 
 Select the protocol from the project. Legacy returns an SSE acknowledgement;
-native returns a durable JSON admission receipt. Poll with pexo-project-get.sh.
+native returns a durable JSON admission receipt. Wait 20 seconds, then poll
+with pexo-project-get.sh.
+
+When the user asks to confirm before every credit charge:
+  1. Always pass --billing-confirmation-mode always explicitly.
+  2. Require the user to confirm they selected and saved "Ask every time" in
+     Pexo web chat toolbar or Settings -> Preferences ("Ask for large costs" /
+     threshold and "Never ask" do NOT satisfy this). Stop before submitting
+     paid generation if unconfirmed.
+
 Native only: reuse --request-id and identical content after an uncertain submission.
 Legacy: check project state after an uncertain acknowledgement; do not retry automatically.
 Reference uploaded files with <original-image>, <original-video>, <original-audio> or <original-file> tags.
@@ -35,6 +44,7 @@ if [[ "$has_request_id" == true && ( -z "$request_id" || ${#request_id} -gt 128 
   usage >&2; exit 2
 fi
 mode=$(pexo_resolve_billing_confirmation_mode "$mode")
+validate_message_asset_references "$message" || exit 2
 project=$(pexo_get_project "$pid")
 if [[ "$(jq -r '.agentRuntime' <<<"$project")" == legacy ]]; then
   [[ "$has_request_id" == false ]] || { echo '--request-id is only valid on native projects; check project state before retrying.' >&2; exit 2; }
@@ -60,5 +70,5 @@ receipt=$(pexo_post "$_PEXO_NATIVE_CHAT_PATH" "$body")
 jq -e --arg id "$request_id" --arg project "$pid" '
   if (.executionId | type) != "string" or .executionId == "" or .projectId != $project then
     error("Missing or invalid native Agent admission receipt")
-  else . + {requestId: $id, submissionMode: "async", pollAfterSeconds: 60} end
+  else . + {requestId: $id, submissionMode: "async", pollAfterSeconds: 20} end
 ' <<<"$receipt"

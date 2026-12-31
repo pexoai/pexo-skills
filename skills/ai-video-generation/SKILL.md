@@ -8,12 +8,16 @@ description: >
   "make an ai video". NOT for editing an existing video.
 homepage: https://pexo.ai
 repository: https://github.com/pexoai/pexo-skills
-version: "0.1.0"
+version: "0.4.0"
 requires:
-  env: [PEXO_API_KEY, PEXO_BASE_URL]
-  runtime: [curl, jq, file]
+  runtime: [bash, curl, jq, file]
 metadata:
   author: pexoai
+  version: "0.4.0"
+  openclaw:
+    requires:
+      bins: [bash, curl, jq, file]
+    primaryEnv: PEXO_API_KEY
 ---
 
 # AI Video Generation — Pexo
@@ -31,14 +35,21 @@ all creative work — scriptwriting, model choice, prompts, music. Adding your o
 (duration, style, models the user didn't ask for) overrides its judgment and produces worse
 videos.
 
-## Config
+## When to Use
 
-`~/.pexo/config`:
+Use this skill when the user wants a finished AI video produced via Pexo for this scenario.
+
+## Config & Credit Confirmation
+
+Save credentials safely via `scripts/pexo-configure.sh` (`~/.pexo/config`, shared by local agents on the same computer; get a setup message or API key at `https://pexo.ai/home?account=agents`):
+```bash
+printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin
+# Or interactively in terminal:
+bash "$SKILL_ROOT/scripts/pexo-configure.sh" --prompt
 ```
-PEXO_BASE_URL="https://pexo.ai"
-PEXO_API_KEY="sk-<your-api-key>"
-```
-**No account / first run →** read `references/SETUP-CHECKLIST.md` and walk the user through it — it carries the signup flow with the **invite code that grants new users bonus credits**, plus how to create the config above. **Config error →** run `scripts/pexo-doctor.sh` and follow its output.
+**First run or config error →** run `bash "$SKILL_ROOT/scripts/pexo-doctor.sh" --json` and confirm `"ok": true` and `"nextAction": "READY"` (see `references/SETUP-CHECKLIST.md`).
+
+**Strict "Ask every time" rule:** When the user asks to confirm before every credit charge, always pass `--billing-confirmation-mode always` to `pexo-chat.sh` and require the user to confirm they have selected and saved **`Ask every time`** in Pexo web `Settings → Preferences` (`Ask for large costs` / `threshold` and `Never ask` do not qualify; stop before submitting paid generation if unconfirmed).
 
 ## Workflow
 
@@ -70,18 +81,21 @@ User: "Generate a 20-second AI video introducing our productivity app."
 pid=$(pexo-project-create.sh "AI video app intro")
 pexo-chat.sh "$pid" "Generate a 20-second AI video introducing our productivity app."
 # Tell the user: submitted, ~15–20 min, https://pexo.ai/project/$pid
-# Poll pexo-project-get.sh "$pid" until nextAction is DELIVER, then deliver the asset URL.
+# Wait 20s for the first poll, then follow nextAction (INTERACT / CONFIRM / DELIVER) via pexo-project-get.sh "$pid", then deliver the asset URL.
 ```
 
 ## Scripts
 
 | Script | Usage | Returns |
 |---|---|---|
+| `pexo-configure.sh` | `--stdin` or `--prompt` | atomic `0600` config write |
+| `pexo-doctor.sh` | `[--json]` | setup diagnostic (`READY` / `FIX_REQUIRED`) |
 | `pexo-project-create.sh` | `"<brief>"` | `project_id` |
 | `pexo-upload.sh` | `<project_id> <file>` | `asset_id` |
-| `pexo-chat.sh` | `<project_id> "<message>" [--choice <id>]` | ack (async) |
-| `pexo-project-get.sh` | `<project_id>` | JSON: `nextAction`, `recentMessages` |
-| `pexo-asset-get.sh` | `<project_id> <asset_id>` | JSON with `url` |
-| `pexo-doctor.sh` | — | setup diagnostic |
+| `pexo-chat.sh` | `<project_id> "<message>" [--choice <id>] [--billing-confirmation-mode always\|threshold\|never]` | ack (`pollAfterSeconds: 20`) |
+| `pexo-project-get.sh` | `<project_id>` | JSON: `nextAction`, `recentMessages`, `pendingInteraction`, `confirmation` |
+| `pexo-interact.sh` | `<project_id> <execution_id> <interaction_id> (--answers '<json>'\|--decline\|--preempt\|--approve\|--deny)` | ack (`pollAfterSeconds: 20`) |
+| `pexo-billing-confirm.sh` | `<project_id> <execution_id> <quote_id> (--user-approved\|--decline) [--claim-sample]` | quote decision |
+| `pexo-asset-get.sh` | `<project_id> <asset_id> [--with-watermark]` | JSON with `url` & `localPath` |
 
 Error codes and edge cases → `references/TROUBLESHOOTING.md`.

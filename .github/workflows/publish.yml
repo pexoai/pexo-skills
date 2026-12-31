@@ -3,7 +3,7 @@ name: Publish Skills to All Channels
 on:
   push:
     tags:
-      - 'v*.*.*'           # Trigger on semver tags like v2.1.0
+      - 'v*.*.*'           # Trigger on semver tags like v0.4.0
   workflow_dispatch:        # Manual trigger
     inputs:
       skill:
@@ -20,7 +20,7 @@ on:
 
 jobs:
   # ─────────────────────────────────────────────
-  # Job 1: Validate all SKILL.md files
+  # Job 1: Validate all SKILL.md files & client sync
   # ─────────────────────────────────────────────
   validate:
     name: Validate SKILL.md Files
@@ -28,71 +28,79 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          node-version: '20'
+          python-version: '3.12'
 
-      - name: Install js-yaml
-        run: npm install -g js-yaml
+      - name: Check bundled agent client sync
+        run: python3 scripts/sync-agent-client.py --check
 
-      - name: Validate SKILL.md frontmatter
+      - name: Validate SKILL.md frontmatter and parsed versions
         run: |
           echo "🔍 Validating SKILL.md files..."
           ERRORS=0
           for skill_dir in skills/*/; do
             skill_name=$(basename "$skill_dir")
             skill_file="$skill_dir/SKILL.md"
-            
+
             if [ ! -f "$skill_file" ]; then
               echo "❌ Missing SKILL.md in $skill_dir"
               ERRORS=$((ERRORS + 1))
               continue
             fi
-            
-            # Extract frontmatter
+
             frontmatter=$(awk '/^---/{if(found) exit; found=1; next} found{print}' "$skill_file")
-            
-            # Check required fields
+
             if ! echo "$frontmatter" | grep -q "^name:"; then
               echo "❌ $skill_name: missing 'name' field"
               ERRORS=$((ERRORS + 1))
             fi
-            
+
             if ! echo "$frontmatter" | grep -q "^description:"; then
               echo "❌ $skill_name: missing 'description' field"
               ERRORS=$((ERRORS + 1))
             fi
-            
-            # Check description length (>= 20 chars)
+
+            parsed_ver=$(python3 scripts/sync-agent-client.py --print-version "$skill_file" 2>/dev/null || true)
+            if [ -z "$parsed_ver" ]; then
+              echo "❌ $skill_name: missing top-level version or metadata.version"
+              ERRORS=$((ERRORS + 1))
+            fi
+
             desc=$(echo "$frontmatter" | grep -A5 "^description:" | grep -v "^description:" | grep -v "^---" | tr -d '\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
             if [ ${#desc} -lt 20 ]; then
               echo "⚠️  $skill_name: description too short (${#desc} chars, minimum 20)"
             fi
-            
-            echo "✅ $skill_name: valid"
+
+            echo "✅ $skill_name: valid (v${parsed_ver:-unknown})"
           done
-          
+
           if [ $ERRORS -gt 0 ]; then
             echo ""
             echo "❌ Validation failed with $ERRORS error(s). Fix before publishing."
             exit 1
           fi
-          
+
           echo ""
           echo "✅ All SKILL.md files are valid!"
 
   # ─────────────────────────────────────────────
-  # Job 2: Publish to ClaWHub
+  # Job 2: Publish to ClawHub
   # ─────────────────────────────────────────────
   publish-clawhub:
-    name: Publish to ClaWHub
+    name: Publish to ClawHub
     runs-on: ubuntu-latest
     needs: validate
     env:
       CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -133,26 +141,36 @@ jobs:
           TARGET_SKILL: ${{ github.event.inputs.skill }}
           RELEASE_CHANGELOG: ${{ github.event.inputs.changelog }}
         run: |
+          set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             if [[ ! "$TARGET_SKILL" =~ ^[a-z0-9-]+$ || ! -f "skills/$TARGET_SKILL/SKILL.md" ]]; then
               echo '::error::Select an existing skill directory to publish.'
               exit 1
             fi
+            skills_to_publish=("$TARGET_SKILL")
+          else
+            mapfile -t skills_to_publish < <(python3 scripts/sync-agent-client.py --list-client-skills)
           fi
 
-          for skill_dir in skills/*/; do
-            skill_name=$(basename "$skill_dir")
-            
-            # Skip if specific skill requested and this isn't it
-            if [ -n "$TARGET_SKILL" ] && [ "$skill_name" != "$TARGET_SKILL" ]; then
-              continue
-            fi
-            
-            # Manual releases use the explicit version; tag releases keep existing overrides.
+          compute_tree_digest() {
+            python3 - "$1" <<'PY'
+          import hashlib, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          h = hashlib.sha256()
+          for p in sorted(x for x in root.rglob('*') if x.is_file()):
+              rel = p.relative_to(root).as_posix()
+              h.update(rel.encode('utf-8') + b'\0')
+              h.update(p.read_bytes() + b'\0')
+          print(h.hexdigest())
+          PY
+          }
+
+          for skill_name in "${skills_to_publish[@]}"; do
+            skill_dir="skills/$skill_name"
             skill_version="$RELEASE_VERSION"
             if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              override=$(grep "^version:" "$skill_dir/SKILL.md" 2>/dev/null | awk '{print $2}' | tr -d '"')
-              skill_version="${override:-$skill_version}"
+              parsed_ver=$(python3 scripts/sync-agent-client.py --print-version "$skill_dir/SKILL.md")
+              skill_version="${parsed_ver:-$RELEASE_VERSION}"
             fi
 
             clawhub_slug="$skill_name"
@@ -166,9 +184,10 @@ jobs:
             if [ -z "$changelog" ]; then
               changelog="Release $skill_version"
             fi
-            
-            echo "🚀 Publishing $skill_name v$skill_version to ClaWHub..."
-            
+
+            local_digest=$(compute_tree_digest "$skill_dir")
+            echo "🚀 Publishing $skill_name v$skill_version (@pexo/$clawhub_slug, sha256=${local_digest:0:12}) to ClawHub..."
+
             publish_args=(
               "./$skill_dir"
               --slug "$clawhub_slug"
@@ -180,9 +199,31 @@ jobs:
               publish_args+=(--name "$clawhub_name")
             fi
 
-            clawhub skill publish "${publish_args[@]}"
-            
-            echo "✅ $skill_name published"
+            pub_out=""
+            if pub_out=$(clawhub skill publish "${publish_args[@]}" 2>&1); then
+              printf '%s\n' "$pub_out"
+              echo "✅ $skill_name v$skill_version published"
+            elif printf '%s' "$pub_out" | grep -qiE "already exists|duplicate version|version exists"; then
+              verify_tmp=$(mktemp -d)
+              if clawhub skill download "@pexo/$clawhub_slug" --version "$skill_version" --dir "$verify_tmp" >/dev/null 2>&1; then
+                remote_digest=$(compute_tree_digest "$verify_tmp")
+                rm -rf "$verify_tmp"
+                if [[ "$remote_digest" == "$local_digest" ]]; then
+                  echo "ℹ️  @pexo/$clawhub_slug v$skill_version already exists with identical digest; skipping idempotently."
+                else
+                  echo "::error::@pexo/$clawhub_slug v$skill_version already exists on ClawHub with a different package digest!"
+                  exit 1
+                fi
+              else
+                rm -rf "$verify_tmp"
+                printf '%s\n' "$pub_out" >&2
+                echo "::error::@pexo/$clawhub_slug v$skill_version already exists and remote digest could not be verified."
+                exit 1
+              fi
+            else
+              printf '%s\n' "$pub_out" >&2
+              exit 1
+            fi
           done
 
   # ─────────────────────────────────────────────
@@ -202,8 +243,7 @@ jobs:
       - name: Trigger install count on skills.sh
         run: |
           echo "📊 Triggering skills.sh install count..."
-          # Install and immediately remove to register the install event
-          npx --yes skills add pexoai/pexo-skills --yes 2>/dev/null || true
+          npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a claude-code -y 2>/dev/null || true
           echo "✅ skills.sh install count triggered"
 
   # ─────────────────────────────────────────────
@@ -219,41 +259,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Generate release notes
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Generate release notes and package archive
         id: notes
         run: |
+          set -euo pipefail
           VERSION="${GITHUB_REF#refs/tags/v}"
-          
-          NOTES="## 🎉 Release v$VERSION\n\n"
-          NOTES+="### Skills Updated\n\n"
-          
-          for skill_dir in skills/*/; do
-            skill_name=$(basename "$skill_dir")
-            skill_version=$(grep "^version:" "$skill_dir/SKILL.md" 2>/dev/null | awk '{print $2}' | tr -d '"')
-            NOTES+="- **$skill_name** v${skill_version:-$VERSION}\n"
-          done
-          
-          NOTES+="\n### Install\n\n"
-          NOTES+="\`\`\`bash\n"
-          NOTES+="# Via ClaWHub\n"
-          for skill_dir in skills/*/; do
-            skill_name=$(basename "$skill_dir")
-            if [ "$skill_name" = "pexo-agent" ]; then
-              NOTES+="clawhub install pexo-video-agent\n"
-            else
-              NOTES+="clawhub install $skill_name\n"
-            fi
-          done
-          NOTES+="\n# Via npx skills\n"
-          NOTES+="npx skills add pexoai/pexo-skills\n"
-          NOTES+="\`\`\`\n"
-          
-          echo -e "$NOTES" > release_notes.md
+          mkdir -p dist
+          tar -czf "dist/pexo-agent-v${VERSION}.tar.gz" -C skills pexo-agent
+
+          {
+            printf '## 🎉 Release v%s\n\n' "$VERSION"
+            printf '### Client Skills Updated\n\n'
+            while IFS= read -r skill_name; do
+              skill_ver=$(python3 scripts/sync-agent-client.py --print-version "skills/$skill_name/SKILL.md")
+              printf -- '- **%s** v%s\n' "$skill_name" "${skill_ver:-$VERSION}"
+            done < <(python3 scripts/sync-agent-client.py --list-client-skills)
+
+            printf '\n### Install\n\n'
+            printf '```bash\n'
+            printf '# Claude Code / Codex / Grok Build (Cursor)\n'
+            printf 'npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a claude-code -y\n'
+            printf 'npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a codex -y\n'
+            printf 'npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a grok -y\n\n'
+            printf '# OpenClaw (via ClawHub @pexo/pexo-video-agent)\n'
+            printf 'openclaw skills install @pexo/pexo-video-agent --json\n'
+            printf '```\n\n'
+            printf 'Configure your API key in one step from **Settings → Agents & API**: https://pexo.ai/home?account=agents (Guide: https://pexo.ai/guide/ai-agents)\n'
+          } > release_notes.md
           cat release_notes.md
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          body_path: release_notes.md
-          draft: false
-          prerelease: false
+      - name: Create or update GitHub Release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${GITHUB_REF#refs/tags/v}"
+          ARCHIVE="dist/pexo-agent-${TAG}.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release_notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release_notes.md
+          fi
+          gh release upload "$TAG" "$ARCHIVE" --clobber

@@ -15,9 +15,9 @@ Description:
 
 Supported file types:
   Documents (up to 50 MB each): pdf, ppt, pptx, doc, docx, xlsx, txt, md, csv
-  Images: jpg, jpeg, png, webp, bmp, tiff, heic, heif
-  Videos: mp4, mov, avi
-  Audio:  mp3, wav, aac, m4a, ogg, flac
+  Images (up to 50 MB; svg up to 5 MB): jpg, jpeg, png, webp, bmp, tif, tiff, heic, heif, svg
+  Videos (up to 500 MB each): mp4, mov, webm, m4v, avi
+  Audio (up to 50 MB each): mp3, wav, aac, m4a, ogg, flac
 
 Returns:
   asset_id string on stdout
@@ -53,21 +53,57 @@ filepath="$2"
 filename="${filepath##*/}"
 lower_name=$(printf '%s' "$filename" | LC_ALL=C tr '[:upper:]' '[:lower:]')
 filesize=$(wc -c < "$filepath" | tr -d '[:space:]')
-[[ "$filesize" =~ ^[0-9]+$ && "$filesize" -gt 0 ]] || { echo "Error: empty or unreadable file" >&2; exit 1; }
+[[ "$filesize" =~ ^[0-9]+$ && "$filesize" -gt 0 ]] || { echo "Error: empty or unreadable file" >&2; exit 2; }
 
 asset_type=$(detect_asset_type "$lower_name")
 case "$asset_type" in
   UNKNOWN)
     echo "Error: unsupported file type: $filename (see pexo-upload.sh --help)" >&2
-    exit 1 ;;
+    exit 2 ;;
   FILE)
     if (( filesize > 50 * 1024 * 1024 )); then
       echo "Error: document exceeds the 50 MB limit" >&2
-      exit 1
+      exit 2
     fi
     mime_type=$(document_mime "$lower_name")
     finalize_mime_type="$mime_type" ;;
-  *)
+  IMAGE)
+    if [[ "$lower_name" == *.svg ]]; then
+      if (( filesize > 5 * 1024 * 1024 )); then
+        echo "Error: SVG image exceeds the 5 MB limit" >&2
+        exit 2
+      fi
+      mime_type="image/svg+xml"
+      finalize_mime_type="image/svg+xml"
+    else
+      if (( filesize > 50 * 1024 * 1024 )); then
+        echo "Error: image exceeds the 50 MB limit" >&2
+        exit 2
+      fi
+      mime_type=$(detect_mime "$filepath")
+      finalize_mime_type=""
+      if mime_supported_for_asset_type "$mime_type" "$asset_type"; then
+        finalize_mime_type="$mime_type"
+      fi
+    fi ;;
+  VIDEO)
+    if (( filesize > 500 * 1024 * 1024 )); then
+      echo "Error: video exceeds the 500 MB limit" >&2
+      exit 2
+    fi
+    mime_type=$(detect_mime "$filepath")
+    finalize_mime_type=""
+    if mime_supported_for_asset_type "$mime_type" "$asset_type"; then
+      finalize_mime_type="$mime_type"
+    elif [[ "$lower_name" == *.m4v ]]; then
+      mime_type="video/x-m4v"
+      finalize_mime_type="video/x-m4v"
+    fi ;;
+  AUDIO)
+    if (( filesize > 50 * 1024 * 1024 )); then
+      echo "Error: audio exceeds the 50 MB limit" >&2
+      exit 2
+    fi
     mime_type=$(detect_mime "$filepath")
     finalize_mime_type=""
     if mime_supported_for_asset_type "$mime_type" "$asset_type"; then

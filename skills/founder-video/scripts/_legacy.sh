@@ -54,16 +54,18 @@ _pexo_extract_content_type() {
 # Opening the SSE stream is the legacy acknowledgement, not a durable receipt.
 pexo_post_sse_ack() (
   local path="$1" body="$2" timeout="$3"
-  local body_file header_file err_file response http_code content_type
+  local body_file header_file err_file cfg_file response http_code content_type
   pexo_require_config
   body_file=$(mktemp)
   header_file=$(mktemp)
   err_file=$(mktemp)
-  trap 'rm -f "$body_file" "$header_file" "$err_file"' EXIT
+  cfg_file=$(mktemp)
+  trap 'rm -f "$body_file" "$header_file" "$err_file" "$cfg_file"' EXIT
+  _pexo_curl_config > "$cfg_file"
 
   set +o pipefail
-  curl -sS -N --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$timeout" \
-    -X POST -H "$(_pexo_auth_header)" -H "Content-Type: application/json" \
+  curl --config "$cfg_file" -sS -N --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$timeout" \
+    -X POST -H "Content-Type: application/json" \
     -H "Accept: text/event-stream" -D "$header_file" -d "$body" \
     "${PEXO_BASE_URL}${path}" 2>"$err_file" | tee "$body_file" | sed '/^: stream opened$/q' >/dev/null
 
@@ -78,40 +80,6 @@ pexo_post_sse_ack() (
     _pexo_emit_error 0 "" 'Legacy acknowledgement missing; check project state before sending anything else.'
   fi
 )
-
-strip_valid_asset_tags() {
-  local text="$1"
-  printf '%s' "$text" \
-    | sed -E 's#<original-image>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-image># #g' \
-    | sed -E 's#<original-video>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-video># #g' \
-    | sed -E 's#<original-audio>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-audio># #g' \
-    | sed -E 's#<original-file>((a_[1-9A-HJ-NP-Za-km-z]{7,24})|([0-9A-Z]{26}))</original-file># #g'
-}
-
-find_unwrapped_asset_ids() {
-  local text="$1"
-  printf '%s' "$text" \
-    | tr -cs 'A-Za-z0-9_' '\n' \
-    | awk '/^([0-9A-Z]{26}|a_[1-9A-HJ-NP-Za-km-z]{7,24})$/ && !seen[$0]++'
-}
-
-validate_message_asset_references() {
-  local text="$1"
-  local stripped invalid_refs joined
-
-  stripped=$(strip_valid_asset_tags "$text")
-  invalid_refs=$(find_unwrapped_asset_ids "$stripped")
-
-  if [[ -z "$invalid_refs" ]]; then
-    return 0
-  fi
-
-  joined=$(printf '%s\n' "$invalid_refs" | awk 'BEGIN { first = 1 } { printf("%s%s", first ? "" : ", ", $0); first = 0 }')
-  echo 'Error: asset IDs in <message> must be wrapped with <original-image>...</original-image>, <original-video>...</original-video>, <original-audio>...</original-audio>, or <original-file>...</original-file>.' >&2
-  printf 'Invalid asset reference(s): %s\n' "$joined" >&2
-  echo 'Example: pexo-chat.sh <project_id> "Use <original-image>a_xxx</original-image> as the reference image."' >&2
-  return 1
-}
 
 pexo_legacy_chat() (
   local project="$1" pid="$2" msg="$3" choice="$4" confirmation_mode="$5" timeout="$6"
@@ -165,8 +133,8 @@ pexo_legacy_chat() (
       status: "submitted",
       submissionMode: "async",
       submittedAt: $submitted_at,
-      pollAfterSeconds: 60,
-      nextActionHint: "Use pexo-project-get.sh to poll for progress."
+      pollAfterSeconds: 20,
+      nextActionHint: "Wait 20 seconds, then use pexo-project-get.sh to poll for progress."
     }'
 )
 
@@ -239,12 +207,16 @@ pexo_legacy_project_get() (
   fi
 
   # ── Fetch and simplify recentMessages when caller must act ───────────────────
+  local project_url="${PEXO_BASE_URL}/project/${pid}"
+  local top_up_url="${PEXO_BASE_URL}/project/${pid}?billing=credits"
   if [[ "$next_action" == "CONFIRM" ]]; then
     echo "$project" | jq \
       --arg na "$next_action" \
       --arg hint "$hint" \
+      --arg topUpUrl "$top_up_url" \
       --argjson confirmation "$confirmation" \
-      '. + {nextAction: $na, nextActionHint: $hint, confirmation: $confirmation}'
+      '. + {nextAction: $na, nextActionHint: $hint, confirmation: $confirmation}
+       + (if ($confirmation | type == "object") and $confirmation.sufficient == false then {topUpUrl: $topUpUrl} else {} end)'
   elif [[ "$next_action" == "RESPOND" || "$next_action" == "DELIVER" || "$next_action" == "FAILED" || "$next_action" == "RECONNECT" ]]; then
     # Paginate DESC (newest first) until we find a page with a user message,
     # then take from that user message to the top and reverse to chronological order.
@@ -298,9 +270,13 @@ pexo_legacy_project_get() (
       --arg  na   "$next_action" \
       --arg  hint "$hint"        \
       --arg  failureReason "$failure_reason" \
+      --arg  projectUrl "$project_url" \
+      --arg  topUpUrl "$top_up_url" \
       --argjson msgs "$recent"   \
       '. + {nextAction: $na, nextActionHint: $hint, recentMessages: $msgs}
-       + (if $failureReason == "" then {} else {failureReason: $failureReason} end)'
+       + (if $na == "DELIVER" then {projectUrl: $projectUrl} else {} end)
+       + (if $failureReason == "" then {} else {failureReason: $failureReason} end)
+       + (if $failureReason == "INSUFFICIENT_CREDITS" then {topUpUrl: $topUpUrl} else {} end)'
   else
     echo "$project" | jq \
       --arg na   "$next_action" \
@@ -310,7 +286,7 @@ pexo_legacy_project_get() (
 )
 
 pexo_legacy_billing_confirm() (
-  local project="$1" pid="$2" confirmation_id="$3" timeout="$4"
+  local project="$1" pid="$2" confirmation_id="$3" timeout="$4" message_id="${5:-}"
 
   execution_status=$(jq -r '.executionStatus // ""' <<<"$project")
   if [[ "$execution_status" != "CONFIRM_REQUIRED" ]]; then
@@ -347,16 +323,19 @@ pexo_legacy_billing_confirm() (
     --arg pid "$pid" \
     --arg ts "$ts" \
     --arg confirmation_id "$confirmation_id" \
-    --arg mode "$confirmation_mode" '
+    --arg mode "$confirmation_mode" \
+    --arg mid "$message_id" '
       {
         action: "billing_confirm",
         project_id: $pid,
         timestamp: $ts,
         user_visible: true,
-        billing_confirmation_response: {
-          decision: "approve",
-          confirmation_id: $confirmation_id
-        },
+        billing_confirmation_response: (
+          {
+            decision: "approve",
+            confirmation_id: $confirmation_id
+          } + (if $mid != "" then {message_id: $mid} else {} end)
+        ),
         billing_confirmation_policy: {mode: $mode}
       }
     ')

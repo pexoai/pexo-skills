@@ -1,7 +1,6 @@
-# pexo-skills — Installation Guide for AI Agents
+# pexo-skills — Installation Guide for AI Agents (`v0.4.0`)
 
-Read this entire file, then follow the steps. Ask the user for the API key when needed.
-Target: ~3 minutes to a working Pexo integration.
+Read this entire file, then follow the steps. Never echo a user's `sk-...` API key in chat or pass it in CLI flags.
 
 Agent-facing companion to [`INSTALL.md`](./INSTALL.md) (human-facing). Read
 [`CLAUDE.md`](./CLAUDE.md) first for the runtime contract (delivery-worker role, hard rules).
@@ -10,51 +9,49 @@ If you fetched this file by URL without cloning, the companion files live at:
 
 - `https://raw.githubusercontent.com/pexoai/pexo-skills/main/CLAUDE.md` — runtime contract
 - `https://raw.githubusercontent.com/pexoai/pexo-skills/main/skills/pexo-agent/SKILL.md` — the agent skill (workflow, hard rules)
+- `https://pexo.ai/guide/ai-agents.md` — concise live guide
 
-## Step 1: Detect the host and pick the install path
+## Step 1: Install or update for the current host and verify `$dir`
 
-| Agent host  | Default skills path        |
-|-------------|----------------------------|
-| Claude Code | `~/.claude/skills/`        |
-| OpenClaw    | `~/.openclaw/skills/`      |
-| Codex       | `~/.codex/skills/`         |
-| Cursor      | `~/.cursor/skills/`        |
-| Other       | Ask the user where the host loads skills from. |
+| Agent host | Default skills directory | Install / update command |
+|---|---|---|
+| **Claude Code** | `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/pexo-agent` | `npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a claude-code -y` |
+| **Codex** | `~/.agents/skills/pexo-agent` | `npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a codex -y` |
+| **Grok Build (Cursor)** | `~/.agents/skills/pexo-agent` | `npx -y skills add https://github.com/pexoai/pexo-skills --skill pexo-agent -g -a grok -y` |
+| **OpenClaw** | Resolved from `--json` output | 3-branch flow below (`@pexo/pexo-video-agent`) |
 
-Fastest install (any host with the `skills` CLI):
+### OpenClaw 3-branch install / reuse / update check
 
-```bash
-npx skills add https://github.com/pexoai/pexo-skills --skill pexo-agent
-```
+Do **not** blindly run `openclaw skills install` if `pexo-agent` is already installed (it exits non-zero with `Skill already exists`). Always check `openclaw skills info pexo-agent --json` first:
 
-OpenClaw users — fastest path is ClawHub:
+1. **Not installed** (`not found`): run `openclaw skills install @pexo/pexo-video-agent --json`, verify `.ok == true`, and set `$dir` to `.targetDir`.
+2. **Already installed from `@pexo/pexo-video-agent`** (`.clawhub.ownerHandle == "pexo"` and `.clawhub.slug == "pexo-video-agent"`):
+   - If `$baseDir/scripts/pexo-configure.sh` and `$baseDir/scripts/pexo-doctor.sh` exist and version `>= 0.4.0`: reuse `.baseDir` directly as `$dir`.
+   - If scripts are missing or version `< 0.4.0`: run `openclaw skills update @pexo/pexo-video-agent --json`, verify `.ok == true and .results[0].ok == true`, and set `$dir` to `.results[0].targetDir`.
+3. **Source conflict or unexpected error**: stop immediately and report the error — never pipe credentials into an unverified skill directory or pass `--force`.
 
-```bash
-clawhub install pexoai-agent
-```
+Before Step 2, verify `$dir/SKILL.md`, `$dir/scripts/pexo-configure.sh`, and `$dir/scripts/pexo-doctor.sh` exist (stop if any is missing), and read `$dir/SKILL.md`.
 
-## Step 2: Configure credentials
+## Step 2: Save the API key safely (`pexo-configure.sh --stdin`)
 
-Create `~/.pexo/config` (ask the user for the key; they get one at https://pexo.ai):
-
-```
-PEXO_BASE_URL="https://pexo.ai"
-PEXO_API_KEY="sk-..."
-```
-
-## Step 3: Verify
+If the user has not provided an API key yet, direct them to **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). Once provided, pipe it via standard input:
 
 ```bash
-bash <skills-path>/pexo-agent/scripts/pexo-doctor.sh
+printf '%s\n' "$pexo_key" | bash "$dir/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
 ```
 
-Expect a "ready" report. If it reports a config error, follow its output. Then tell the user
-(in their language):
+- Never pass the key in command-line arguments, echo it in chat, or overwrite other settings manually.
+- Local agents on the same computer share `~/.pexo/config` by default (or a custom `PEXO_CONFIG` path when specified — pass the same `PEXO_CONFIG` on every `pexo-*.sh` call in the session and always display `projectUrl`, `upgradeUrl`, and `topUpUrl` returned by the scripts).
+- If `pexo-configure.sh` exits `3` (conflicting exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL`), stop and explain how to clear the reported override.
 
-> ✅ Pexo is ready! Tell me what video you'd like to make.
+## Step 3: Verify connection (`pexo-doctor.sh --json`)
 
-## Step 4: Use
+```bash
+bash "$dir/scripts/pexo-doctor.sh" --json
+```
 
-Follow [`skills/pexo-agent/SKILL.md`](./skills/pexo-agent/SKILL.md). You are a **delivery
-worker**: relay the user's request verbatim to Pexo, poll for status, and deliver the finished
-video URL. Pexo's backend handles all creative work — do not add your own direction.
+Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. If any check fails, explain how to fix it and stop.
+
+## Step 4: Confirm readiness and start
+
+Reply in the user's language to confirm Pexo is connected (mentioning if opening a new chat is needed for their client to detect newly installed skills) and ask what video they want to make first. Follow [`skills/pexo-agent/SKILL.md`](./skills/pexo-agent/SKILL.md) as a **delivery worker**.

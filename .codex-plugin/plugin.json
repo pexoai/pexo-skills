@@ -1,6 +1,6 @@
 {
   "name": "pexo",
-  "version": "0.3.12",
+  "version": "0.4.0",
   "description": "AI video generation with automatic model selection — describe what you want and Pexo picks the best model across 10+ engines (Seedance, Kling, Veo, Sora, and more), writes the prompts, generates every shot, and returns a finished, multi-shot video with music, subtitles, and transitions.",
   "author": {
     "name": "Pexo",
@@ -31,7 +31,7 @@
   "interface": {
     "displayName": "Pexo",
     "shortDescription": "Finished AI videos with automatic model selection",
-    "longDescription": "Pexo turns a coding agent into a full video production studio. Describe what you want — Pexo selects the best model for each shot across 10+ engines, writes the prompts, generates every asset, and assembles a finished, publish-ready video with music, subtitles, transitions, and lip sync. Accepts text, images, URLs, scripts, or audio. No prompt engineering, no model picking, no editing. A 15-second 3-shot product ad renders in under 8 minutes.",
+    "longDescription": "Pexo turns a coding agent into a full video production studio. Describe what you want — Pexo selects the best model for each shot across 10+ engines, writes the prompts, generates every asset, and assembles a finished, publish-ready video with music, subtitles, transitions, and lip sync. Accepts text, documents, images, URLs, scripts, or audio. No prompt engineering, no model picking, no editing.",
     "developerName": "Pexo",
     "category": "Design",
     "capabilities": ["Read", "Write"],
