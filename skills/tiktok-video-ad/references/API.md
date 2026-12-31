@@ -14,12 +14,9 @@ deciding a credit confirmation. Selection is per project, not per account.
 
 An unknown runtime or failed project lookup stops the command. The client never switches
 protocols after an error or timeout. The default origin is `https://pexo.ai` (`https://www.pexo.ai`
-is also accepted). Official test environments matching `https://test<N>.pexo.ai` (such as
-`https://test2.pexo.ai` or `https://test4.pexo.ai`) are also supported when configured with a key
-from that environment via `pexo-configure.sh --base-url https://test<N>.pexo.ai` (prefer an
-isolated `PEXO_CONFIG="$HOME/.pexo/config.test<N>"` file and pass the same `PEXO_CONFIG` on every
-subsequent `pexo-*.sh` call in the session so `~/.pexo/config` is untouched and all requests and
-`${PEXO_BASE_URL}/project/<project_id>` links stay on the same environment).
+is also accepted). If the setup command specifies a custom `PEXO_CONFIG` path (and optional
+official `--base-url`), pass that same `PEXO_CONFIG` on every `pexo-*.sh` call in the session and
+always surface the exact `projectUrl`, `upgradeUrl`, and `topUpUrl` returned by the scripts.
 
 Before sending data, obtain the user's consent to send their brief and selected files to Pexo.
 Relay their words verbatim; only add tags for files they selected. Do not search for extra files.
@@ -92,9 +89,18 @@ After `pexo-interact.sh` succeeds (`pollAfterSeconds: 20`), wait 20 seconds and 
 `pexo-asset-get.sh` separates `403` failures across three stages:
 1. Metadata lookup failure (`401`/`403`/`404`).
 2. `/download-url` returning `403` `"download requires paid plan"` → emits `DOWNLOAD_REQUIRES_PAID_PLAN`
-   with `${PEXO_BASE_URL}/project/<project_id>` for online preview or upgrading to `Pro`, `Elite`, or `Max`.
+   with both `projectUrl` (`${PEXO_BASE_URL}/project/<project_id>`) for online preview and
+   `upgradeUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=pricing`) to upgrade to `Pro`, `Elite`, or `Max`
+   (you MUST display both links to Free-plan users). On `200`, `pexo-asset-get.sh` returns `localPath`
+   plus `projectUrl` (share both, and remind the user they can request revisions in chat reusing
+   `<project_id>` or refine exact frames on desktop web with **Mark to fix**).
 3. Signed object-storage URL returning `403` → automatically refreshes `/download-url` once and
    retries; if still `403`, emits `SIGNED_URL_EXPIRED_OR_DENIED` without echoing the signed URL.
+
+When `pexo-project-get.sh` returns `CONFIRM` with `sufficient == false` (and no eligible free sample)
+or `FAILED` with `failureReason == "INSUFFICIENT_CREDITS"`, it includes `topUpUrl`
+(`${PEXO_BASE_URL}/project/<project_id>?billing=credits`); always present `topUpUrl` so the user can
+upgrade or purchase credits and reply when ready to resume.
 
 ## Credit approval and strict "Ask every time" rule
 
@@ -142,7 +148,7 @@ the pending items. Show the estimate and obtain explicit approval before running
 
 | Script | Arguments |
 |---|---|
-| `pexo-configure.sh` | `(--stdin \| --prompt) [--client <claude-code\|codex\|grok\|openclaw\|cli>] [--allow-custom-base-url] [--json]` |
+| `pexo-configure.sh` | `(--stdin \| --prompt) [--client <claude-code\|codex\|grok\|openclaw\|cli>] [--base-url <origin>] [--allow-custom-base-url] [--json]` |
 | `pexo-doctor.sh` | `[--json]` |
 | `pexo-project-create.sh` | `[project_name]` |
 | `pexo-project-list.sh` | `[page_size]` or `--page <n> --page-size <n>` |

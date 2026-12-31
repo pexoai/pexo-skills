@@ -207,12 +207,16 @@ pexo_legacy_project_get() (
   fi
 
   # ── Fetch and simplify recentMessages when caller must act ───────────────────
+  local project_url="${PEXO_BASE_URL}/project/${pid}"
+  local top_up_url="${PEXO_BASE_URL}/project/${pid}?billing=credits"
   if [[ "$next_action" == "CONFIRM" ]]; then
     echo "$project" | jq \
       --arg na "$next_action" \
       --arg hint "$hint" \
+      --arg topUpUrl "$top_up_url" \
       --argjson confirmation "$confirmation" \
-      '. + {nextAction: $na, nextActionHint: $hint, confirmation: $confirmation}'
+      '. + {nextAction: $na, nextActionHint: $hint, confirmation: $confirmation}
+       + (if ($confirmation | type == "object") and $confirmation.sufficient == false then {topUpUrl: $topUpUrl} else {} end)'
   elif [[ "$next_action" == "RESPOND" || "$next_action" == "DELIVER" || "$next_action" == "FAILED" || "$next_action" == "RECONNECT" ]]; then
     # Paginate DESC (newest first) until we find a page with a user message,
     # then take from that user message to the top and reverse to chronological order.
@@ -266,9 +270,13 @@ pexo_legacy_project_get() (
       --arg  na   "$next_action" \
       --arg  hint "$hint"        \
       --arg  failureReason "$failure_reason" \
+      --arg  projectUrl "$project_url" \
+      --arg  topUpUrl "$top_up_url" \
       --argjson msgs "$recent"   \
       '. + {nextAction: $na, nextActionHint: $hint, recentMessages: $msgs}
-       + (if $failureReason == "" then {} else {failureReason: $failureReason} end)'
+       + (if $na == "DELIVER" then {projectUrl: $projectUrl} else {} end)
+       + (if $failureReason == "" then {} else {failureReason: $failureReason} end)
+       + (if $failureReason == "INSUFFICIENT_CREDITS" then {topUpUrl: $topUpUrl} else {} end)'
   else
     echo "$project" | jq \
       --arg na   "$next_action" \

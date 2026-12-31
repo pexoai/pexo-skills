@@ -698,12 +698,16 @@ sys.exit(response.get('exit', 0))
         dl_path = meta_path + '/download-url?remove_watermark=true'
         self.set_route(meta_path, {'code': 200, 'data': {'fileName': 'out.mp4', 'assetStatus': 'FINAL'}})
 
-        # Stage 2: Free plan paid-plan entitlement error
+        # Stage 2: Free plan paid-plan entitlement error -> returns both projectUrl and upgradeUrl
         self.set_route(dl_path, {'code': 403, 'data': {'error': 'download requires paid plan', 'message': 'download requires paid plan'}}, status=403)
         paid_res = self.run_script('pexo-asset-get.sh', 'project', 'a_vid1234')
         self.assertEqual(paid_res.returncode, 1)
-        self.assertIn('DOWNLOAD_REQUIRES_PAID_PLAN', paid_res.stderr)
-        self.assertIn('https://pexo.ai/project/project', paid_res.stderr)
+        paid_err = json.loads(paid_res.stderr.strip().splitlines()[-1])
+        self.assertEqual(paid_err['code'], 'DOWNLOAD_REQUIRES_PAID_PLAN')
+        self.assertEqual(paid_err['projectUrl'], 'https://pexo.ai/project/project')
+        self.assertEqual(paid_err['upgradeUrl'], 'https://pexo.ai/project/project?billing=pricing')
+        self.assertIn('https://pexo.ai/project/project', paid_err['message'])
+        self.assertIn('https://pexo.ai/project/project?billing=pricing', paid_err['message'])
 
         # Stage 3a: First signed URL returns 403 -> auto-refreshes /download-url -> second URL returns 200
         self.state_counter.unlink(missing_ok=True)
@@ -717,6 +721,7 @@ sys.exit(response.get('exit', 0))
         self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
         out_doc = json.loads(refreshed.stdout)
         self.assertEqual(Path(out_doc['localPath']).read_text(), 'mp4-bytes-ok')
+        self.assertEqual(out_doc['projectUrl'], 'https://pexo.ai/project/project')
 
         # Stage 3b: Both initial and refreshed signed URLs return 403 -> SIGNED_URL_EXPIRED_OR_DENIED with zero signature leak
         self.state_counter.unlink(missing_ok=True)
@@ -865,6 +870,15 @@ sys.exit(2)
                 for code in DEPRECATED_INVITE_CODES:
                     self.assertNotIn(code, content, f'Deprecated invite code {code} found in {file_path}')
 
+        # 4. Zero test2 / test4 / test<N> / 5–120s cap literals across skills/, README.md, and INSTALL*
+        checked_paths = [ROOT / 'README.md', ROOT / 'INSTALL.md', ROOT / 'INSTALL_FOR_AGENTS.md'] + [
+            p for p in (ROOT / 'skills').rglob('*') if p.is_file() and 'node_modules' not in p.parts
+        ]
+        for file_path in checked_paths:
+            lowered = file_path.read_text(encoding='utf-8', errors='ignore').lower()
+            for forbidden in ('test2', 'test4', 'test<n>', '5–120', '5-120'):
+                self.assertNotIn(forbidden, lowered, f'Forbidden literal {forbidden!r} found in {file_path}')
+
     def test_staging_base_url_and_isolated_pexo_config_end_to_end(self):
         prod_cfg = self.dir / 'home/.pexo/config'
         test4_cfg = self.dir / 'home/.pexo/config.test4'
@@ -873,13 +887,13 @@ sys.exit(2)
         prod_cfg.write_text(prod_original)
         prod_cfg.chmod(0o600)
 
-        # 1. Reject non-official / third-party --base-url before touching disk
+        # 1. Reject non-official / third-party / multi-level --base-url before touching disk
         for bad_url in (
             'https://evil.example.com',
             'https://pexo.ai.evil.com',
             'http://test4.pexo.ai',
             'https://test4.pexo.ai/api',
-            'https://staging.pexo.ai',
+            'https://nested.sub.pexo.ai',
         ):
             r_bad = self.run_script(
                 'pexo-configure.sh', '--stdin', '--client', 'claude-code', '--base-url', bad_url,
@@ -974,6 +988,52 @@ sys.exit(2)
         self.assertEqual(get_res.returncode, 1)
         get_json = json.loads(get_res.stdout)
         self.assertEqual(get_json['projectUrl'], 'https://test4.pexo.ai/project/proj_t4')
+
+        # 6. CONFIRM with sufficient == false and FAILED with INSUFFICIENT_CREDITS both attach topUpUrl
+        self.set_route(
+            f'{NATIVE_CHAT}?projectId=proj_t4',
+            {'revision': 3, 'execution': {'executionId': 'exec_t4', 'projectId': 'proj_t4', 'status': 'completed'}, 'items': []},
+        )
+        self.set_route(
+            '/api/biz/projects/proj_t4/executions/exec_t4/media-confirmation',
+            {
+                'code': 200,
+                'data': {
+                    'executionId': 'exec_t4',
+                    'status': 'pending',
+                    'quoteId': 'q_low',
+                    'estimatedCredits': 400,
+                    'availableCredits': 50,
+                    'sufficient': False,
+                    'sampleCredits': 0,
+                },
+            },
+        )
+        low_res = self.run_script('pexo-project-get.sh', 'proj_t4', env_overrides={'PEXO_CONFIG': str(test4_cfg)})
+        self.assertEqual(low_res.returncode, 0, low_res.stderr)
+        low_json = json.loads(low_res.stdout)
+        self.assertEqual(low_json['nextAction'], 'CONFIRM')
+        self.assertEqual(low_json['topUpUrl'], 'https://test4.pexo.ai/project/proj_t4?billing=credits')
+
+        self.set_route(
+            f'{NATIVE_CHAT}?projectId=proj_t4',
+            {
+                'revision': 4,
+                'execution': {
+                    'executionId': 'exec_t4',
+                    'projectId': 'proj_t4',
+                    'status': 'failed',
+                    'error': {'code': 'INSUFFICIENT_CREDITS', 'message': 'Insufficient credits'},
+                },
+                'items': [],
+            },
+        )
+        insuff_res = self.run_script('pexo-project-get.sh', 'proj_t4', env_overrides={'PEXO_CONFIG': str(test4_cfg)})
+        self.assertEqual(insuff_res.returncode, 0, insuff_res.stderr)
+        insuff_json = json.loads(insuff_res.stdout)
+        self.assertEqual(insuff_json['nextAction'], 'FAILED')
+        self.assertEqual(insuff_json['failureReason'], 'INSUFFICIENT_CREDITS')
+        self.assertEqual(insuff_json['topUpUrl'], 'https://test4.pexo.ai/project/proj_t4?billing=credits')
 
         http_calls = [c for c in self.calls() if c['args'] != ['--version']]
         self.assertGreaterEqual(len(http_calls), 4)

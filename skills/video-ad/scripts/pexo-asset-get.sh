@@ -98,7 +98,8 @@ fetch_download_meta() {
           code: "DOWNLOAD_REQUIRES_PAID_PLAN",
           error: "DOWNLOAD_REQUIRES_PAID_PLAN",
           projectUrl: ($base + "/project/" + $pid),
-          message: ("Downloading watermark-free HD videos and project assets requires an active Pro, Elite, or Max subscription. Sign in to preview online at " + $base + "/project/" + $pid + " or upgrade your plan.")
+          upgradeUrl: ($base + "/project/" + $pid + "?billing=pricing"),
+          message: ("Downloading watermark-free HD videos and project assets requires an active Pro, Elite, or Max subscription. Sign in to preview online at " + $base + "/project/" + $pid + " or upgrade your plan at " + $base + "/project/" + $pid + "?billing=pricing")
         }' >&2
     else
       printf '%s\n' "$dl_err" >&2
@@ -200,5 +201,6 @@ rm -f "$err_file"
 echo "$asset" | jq \
   --arg url "$download_url" \
   --arg localPath "$local_path" \
+  --arg projectUrl "${PEXO_BASE_URL}/project/${pid}" \
   --argjson withWatermark "$with_watermark_result" \
-  '. + {url:$url, localPath:$localPath, withWatermark:$withWatermark}'
+  '. + {url:$url, localPath:$localPath, projectUrl:$projectUrl, withWatermark:$withWatermark}'

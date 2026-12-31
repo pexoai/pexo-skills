@@ -109,10 +109,22 @@ if [[ "$full" == false && "$status" == completed && -n "$execution_id" ]]; then
 fi
 
 project_url="${PEXO_BASE_URL}/project/${pid}"
+top_up_url="${PEXO_BASE_URL}/project/${pid}?billing=credits"
+failure_reason=""
 
 case "$status" in
   queued|running|cancelling) action=WAIT; hint='Work is running. Poll again; do not submit another message.' ;;
-  failed|recovery_required) action=FAILED; hint='Execution stopped. Read error; do not automatically resubmit generation.' ;;
+  failed|recovery_required)
+    action=FAILED
+    hint='Execution stopped. Read error; do not automatically resubmit generation.'
+    if jq -e '
+      (((.execution.error.code? // .execution.error.errorCode? // .execution.error.message? // "") | ascii_downcase) | (contains("insufficient_credits") or contains("insufficient credits")))
+    ' >/dev/null 2>&1 <<<"$state" || jq -e '
+      any(.[]?; (((.errorCode? // .errorMessage? // "") | ascii_downcase) | (contains("insufficient_credits") or contains("insufficient credits"))))
+    ' >/dev/null 2>&1 <<<"$messages"; then
+      failure_reason="INSUFFICIENT_CREDITS"
+      hint="Production paused due to insufficient credits. Share topUpUrl (${top_up_url}) so the user can upgrade or add credits, then refresh status after they confirm."
+    fi ;;
   cancelled) action=RESPOND; hint='Conversation stopped. Already submitted media may still finish.' ;;
   idle) action=RESPOND; hint='Read recentMessages and relay the user response.' ;;
   paused)
@@ -160,13 +172,17 @@ jq -n \
   --argjson historical "$historical" \
   --arg action "$action" \
   --arg hint "$hint" \
-  --arg projectUrl "$project_url" '
+  --arg failureReason "$failure_reason" \
+  --arg projectUrl "$project_url" \
+  --arg topUpUrl "$top_up_url" '
   ($project | del(.status, .executionStatus, .serviceStatus, .executionProgress, .stepProgress)) +
   (if $historical == [] then {} else {historicalMessages: $historical} end) +
   {execution: $state.execution, nextAction: $action, nextActionHint: $hint, recentMessages: $messages} +
   (if $pendingInteraction == null then {} else {pendingInteraction: $pendingInteraction} end) +
-  (if $action == "AMBIGUOUS_INTERACTION" then {projectUrl: $projectUrl} else {} end) +
+  (if ($action == "AMBIGUOUS_INTERACTION" or $action == "DELIVER") then {projectUrl: $projectUrl} else {} end) +
   (if $confirmation == null then {} else {confirmation: $confirmation} end) +
+  (if $failureReason == "" then {} else {failureReason: $failureReason} end) +
+  (if (($action == "CONFIRM" and ($confirmation | type == "object") and $confirmation.sufficient == false) or $failureReason == "INSUFFICIENT_CREDITS") then {topUpUrl: $topUpUrl} else {} end) +
   (if $state.execution.error == null then {} else {error: $state.execution.error} end)
 '
 

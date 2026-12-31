@@ -86,7 +86,7 @@ A general agent, scenario-specific shortcuts, and lower-level creative and studi
 
 | Skill | Description |
 |-------|-------------|
-| [pexo-agent](skills/pexo-agent/) | Full video production agent (`v0.4.0`). Conversation to script to storyboard to render to music to subtitles to export. Auto model selection across 10+ models. 5–120 second videos in 16:9, 9:16, or 1:1. |
+| [pexo-agent](skills/pexo-agent/) | End-to-end video production agent (`v0.4.0`). Turns prompts, URLs, PDFs, PPT decks, docs, images, or footage into finished videos of any length (short clips to multi-minute productions) in 16:9, 9:16, or 1:1 across Seedance 2.6/2.5/2.0, Kling 4.0/3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs. |
 
 ### Scenario skills
 

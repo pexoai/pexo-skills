@@ -1,18 +1,15 @@
 ---
 name: pexo-agent
 description: >
-  AI video generation skill with auto model selection across Seedance 2,
-  Kling 3.0, HappyHorse, and 10+ models. Produces finished multi-shot videos
-  (5–120s) from text, documents, images, URLs, scripts, or audio — including AI music,
-  lip sync, and multi-shot sequencing. Calls Pexo's external API, manages
-  project status, clarifying interactions, and billing confirmations, and transfers only user-approved
-  briefs and assets. Runs setup diagnostics, stores generated downloads locally,
-  and requires shell, outbound HTTPS, and local file access. Authenticated
-  requests use https://pexo.ai or an explicitly configured official Pexo test origin (such as https://test2.pexo.ai or https://test4.pexo.ai). No prompts to write, no models to choose.
-  USE FOR: video production, AI video, make a video, product video,
-  brand video, promotional clip, explainer video, short video,
-  TikTok video, Instagram Reel, YouTube Short, product ad,
-  text-to-video, image-to-video, video generation, AI video agent.
+  End-to-end AI video agent for Claude Code, Codex, Cursor (Grok Build), and OpenClaw.
+  Turns prompts, public URLs, PDFs, PPT decks, docs, spreadsheets, images, or footage into
+  finished videos of any length (short clips to multi-minute productions) in 16:9, 9:16, or 1:1.
+  Auto-routes every scene across latest top models — Seedance 2.6 / 2.5 / 2.0, Kling 4.0 / 3.0,
+  Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs — complete with script,
+  storyboard, talking avatars, lip sync, voice cloning (11,000+ multilingual voices), AI music,
+  SFX, motion graphics, and captions. Use whenever creating or revising product demos, SaaS launch
+  videos, PDF/PPT-to-video explainers, URL-to-video ads, UGC ads, YouTube videos, TikToks, Reels,
+  or Shorts — zero prompt engineering or timeline editing.
 license: MIT-0
 metadata:
   author: pexoai
@@ -29,7 +26,7 @@ metadata:
 
 # Pexo Agent — AI Video Generation Skill
 
-Pexo is the complete video generation skill for Claude Code, Codex, Grok Build (Cursor), OpenClaw, and other AI coding agents. It handles the full production pipeline — from a natural-language description to a finished, publish-ready video with music, subtitles, and transitions. Auto model selection routes each shot to the best available model (Seedance 2, Kling 3.0, HappyHorse, and more). One API key, no prompt engineering, no video editing.
+Pexo is the end-to-end AI video generation agent for Claude Code, Codex, Grok Build (Cursor), OpenClaw, and other AI coding agents. It handles the full production pipeline — from a natural-language description, public URL, document, or media file to a finished, publish-ready video of any length (from short social clips to multi-minute productions) complete with voiceover, talking avatars, lip sync, AI music & SFX, motion graphics, captions, and transitions. Auto model selection routes each scene across the latest top models (Seedance 2.6 / 2.5 / 2.0, Kling 4.0 / 3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs). One API key, zero prompt engineering, zero timeline editing.
 
 ## When to Use
 
@@ -37,16 +34,15 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 
 ## What Pexo Does
 
-- **Auto model selection** — Pexo picks the best video model for each shot based on content type. You do not need to know which model to use.
-- **Full pipeline** — Script, storyboard, shot-by-shot generation, music, subtitles, lip sync, and final assembly. The output is a finished video, not a raw clip.
+- **Auto model selection** — Pexo picks the best model for each scene based on content type across Seedance 2.6 / 2.5 / 2.0, Kling 4.0 / 3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs.
+- **Full pipeline** — Script, storyboard, shot-by-shot generation, talking avatars, lip sync, voice cloning (11,000+ multilingual voices), AI music & SFX, motion graphics, captions, and final assembly. The output is a finished video, not a raw clip.
 - **Rich input types** — Text, documents (`pdf`, `ppt`, `pptx`, `doc`, `docx`, `xlsx`, `txt`, `md`, `csv`), images (including `svg` and `tif`/`tiff`), public `https://` URLs, reference videos, and audio.
-- **10+ models** — Seedance 2, Kling 3.0, HappyHorse, and more. New models are added as they launch.
-- **Any format** — 5–120 seconds, aspect ratios 16:9 (landscape), 9:16 (portrait/vertical), 1:1 (square).
+- **Any length & format** — Any length — from short social clips to multi-minute productions — in aspect ratios 16:9 (landscape), 9:16 (portrait/vertical), or 1:1 (square).
 
 ## Data, Permissions, and Cost
 
 - This Skill runs bundled shell scripts, reads only files the user explicitly selects,
-  connects to the configured Pexo production or official `test<N>.pexo.ai` origin for authenticated API calls, uploads approved
+  connects to the configured official Pexo origin (default `https://pexo.ai`) for authenticated API calls, uploads approved
   briefs and assets, manages projects, interactions, and billing confirmations, runs diagnostics,
   and stores generated media under `~/.pexo/tmp` or `PEXO_TMP_DIR`.
 - Before the first external transmission in a session, tell the user that their brief,
@@ -61,18 +57,16 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 Resolve `SKILL_ROOT` to the directory containing this `SKILL.md`. Script names
 below are shorthand for `bash "$SKILL_ROOT/scripts/<script-name>"`.
 
-- **Session Config Isolation (`PEXO_CONFIG`)**: If the user's setup prompt specifies a dedicated `PEXO_CONFIG` path (for example `PEXO_CONFIG="$HOME/.pexo/config.test4"` to isolate an official staging environment without modifying `~/.pexo/config`), you **MUST** pass that exact `PEXO_CONFIG="<path>"` prefix on **every subsequent `pexo-*.sh` script invocation** in the conversation (`pexo-project-create.sh`, `pexo-project-list.sh`, `pexo-upload.sh`, `pexo-chat.sh`, `pexo-interact.sh`, `pexo-billing-confirm.sh`, `pexo-project-get.sh`, and `pexo-asset-get.sh`).
-- **Origin-Consistent Links**: Whenever sharing a project or guide link with the user, always use the `projectUrl` returned by the script or `${PEXO_BASE_URL}/project/<project_id>` (matching the active `baseUrl` from `pexo-doctor.sh --json`, e.g., `https://test4.pexo.ai/project/<project_id>` on `test4`) — never hardcode `https://pexo.ai/project/...`.
+- **Session Config Isolation (`PEXO_CONFIG`)**: If the user's setup command specifies a custom `PEXO_CONFIG` path, you **MUST** pass that exact `PEXO_CONFIG="<path>"` prefix on **every subsequent `pexo-*.sh` script invocation** in the conversation (`pexo-project-create.sh`, `pexo-project-list.sh`, `pexo-upload.sh`, `pexo-chat.sh`, `pexo-interact.sh`, `pexo-billing-confirm.sh`, `pexo-project-get.sh`, and `pexo-asset-get.sh`).
+- **Script-Provided Links**: Whenever sharing a project, upgrade, or credit top-up link with the user, always use the exact `projectUrl`, `upgradeUrl`, or `topUpUrl` returned by the scripts (or `${PEXO_BASE_URL}/project/<project_id>`).
 
 ## Prerequisites & Safe Configuration
 
-Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`, or `${PEXO_BASE_URL}/home?account=agents` on an official `https://test<N>.pexo.ai` test environment). Local agents on the same computer share `~/.pexo/config` unless an isolated `PEXO_CONFIG` path is specified.
+Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). Local agents on the same computer share `~/.pexo/config` unless a custom `PEXO_CONFIG` path is specified.
 
 - **Agent-driven setup (piped via stdin — never pass keys in CLI flags or echo them in chat):**
   ```bash
   printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
-  # For an isolated official test environment (e.g. test4), pass PEXO_CONFIG and --base-url:
-  printf '%s\n' "$pexo_key" | PEXO_CONFIG="$HOME/.pexo/config.test4" bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw> --base-url https://test4.pexo.ai
   ```
 - **Manual interactive terminal setup (prompts without echo):**
   ```bash
@@ -195,17 +189,32 @@ Tags are mandatory in both Native and Legacy modes — unwrapped bare asset IDs 
 - Deliver every explicit attachment and choice, including images and audio.
 - Reuse the project for revisions. Read `references/API.md` for interaction, pending-quote, and download handling.
 
+## Delivering Finished Videos, Upgrades & Revisions
+
+Follow these mandatory delivery rules whenever production finishes or pauses on credits:
+
+1. **Free plan finished video (`DOWNLOAD_REQUIRES_PAID_PLAN` from `pexo-asset-get.sh`)**:
+   - **You MUST present BOTH clickable links to the user**:
+     1. **Preview video online**: `projectUrl` (`${PEXO_BASE_URL}/project/<project_id>`)
+     2. **Upgrade plan to download watermark-free HD**: `upgradeUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=pricing`)
+2. **Paid plan finished video (download succeeded)**:
+   - Share both the downloaded local file path (`localPath`) and the online project link `projectUrl`.
+3. **Paused on insufficient credits (`sufficient == false` with no eligible free sample, or `failureReason == "INSUFFICIENT_CREDITS"`)**:
+   - **You MUST present the clickable credit top-up / upgrade link** `topUpUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=credits`), and let the user know they can reply right here once completed to continue.
+4. **Second-round revisions & web frame-level polish**:
+   - Every time you deliver a finished video, include a brief reminder that the user can either ask right in this chat to revise script wording, pacing, voiceover, or music (reusing the same `project_id`), or open `projectUrl` on desktop web to circle specific frame details with **Mark to fix**.
+
 ## Pexo Capabilities & Supported Uploads
 
-- Output: 5–120 second finished videos with music, subtitles, and transitions
+- Output: finished videos of any length — from short social clips to multi-minute productions — with voiceover, music, captions, and transitions
 - Aspect ratios: 16:9 (landscape), 9:16 (portrait/vertical for TikTok, Reels, Shorts), 1:1 (square)
-- Auto model selection: Seedance 2, Kling 3.0, HappyHorse, and more — Pexo picks the best model per shot
+- Auto model selection: Seedance 2.6 / 2.5 / 2.0, Kling 4.0 / 3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, ElevenLabs — Pexo routes each scene to the best model
 - Supported uploads:
   - Documents (`<= 50 MB`, unencrypted, no macros; reads first 200 PDF/Office pages and first 20 `xlsx` sheets): `pdf`, `ppt`, `pptx`, `doc`, `docx`, `xlsx`, `txt`, `md`, `csv`
   - Images (`<= 50 MB`; `svg <= 5 MB`): `jpg`, `jpeg`, `png`, `webp`, `bmp`, `tif`, `tiff`, `heic`, `heif`, `svg`
   - Videos (`<= 500 MB`): `mp4`, `mov`, `webm`, `m4v`, `avi`
   - Audio (`<= 50 MB`): `mp3`, `wav`, `aac`, `m4a`, `ogg`, `flac`
-- Post-production: AI music, TTS narration, voice cloning, lip sync, subtitles, transitions
+- Post-production: 11,000+ multilingual voices, voice cloning, talking avatars, lip sync, AI music & SFX, motion graphics, captions, transitions
 
 ---
 

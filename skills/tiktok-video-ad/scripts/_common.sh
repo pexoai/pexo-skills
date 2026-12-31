@@ -133,10 +133,10 @@ pexo_load_config() {
   done < "$config_file"
 }
 
-# Keep credentials strictly on official Pexo production and test<N>.pexo.ai origins.
+# Keep credentials strictly on official Pexo origins.
 pexo_is_official_base_url() {
   local candidate="${1%/}"
-  if [[ "$candidate" == "https://pexo.ai" || "$candidate" == "https://www.pexo.ai" || "$candidate" =~ ^https://test[0-9]+\.pexo\.ai$ ]]; then
+  if [[ "$candidate" == "https://pexo.ai" || "$candidate" == "https://www.pexo.ai" || "$candidate" =~ ^https://[a-z0-9-]+\.pexo\.ai$ ]]; then
     return 0
   fi
   return 1

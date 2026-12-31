@@ -27,7 +27,7 @@ Options:
   --stdin                    Read single-line API key from standard input
   --prompt                   Prompt interactively without terminal echo
   --client <id>              Persist PEXO_CLIENT (claude-code | codex | grok | openclaw | cli)
-  --base-url <origin>        Persist an official Pexo origin (https://pexo.ai or https://test<N>.pexo.ai)
+  --base-url <origin>        Persist an official Pexo origin (default: https://pexo.ai)
   --allow-custom-base-url    Allow an existing non-production official PEXO_BASE_URL (alias: --allow-non-prod)
   --allow-non-prod           Alias for --allow-custom-base-url
   --json                     Emit a single JSON summary object on stdout
@@ -55,7 +55,7 @@ validate_official_base_url() {
   if [[ -n "$normalized" ]] && pexo_is_official_base_url "$normalized"; then
     return 0
   fi
-  printf "Error: invalid --base-url '%s' (expected https://pexo.ai, https://www.pexo.ai, or https://test<N>.pexo.ai).\n" "${1:-}" >&2
+  printf "Error: invalid --base-url '%s' (expected an official https://*.pexo.ai or https://pexo.ai origin).\n" "${1:-}" >&2
   return 1
 }
 
