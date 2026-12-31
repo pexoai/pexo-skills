@@ -8,12 +8,12 @@ description: >
   "founder pitch video", "founder story". NOT for paid ad campaigns (use the video-ad skill).
 homepage: https://pexo.ai
 repository: https://github.com/pexoai/pexo-skills
-version: "0.4.0"
+version: "0.4.1"
 requires:
   runtime: [bash, curl, jq, file]
 metadata:
   author: pexoai
-  version: "0.4.0"
+  version: "0.4.1"
   openclaw:
     requires:
       bins: [bash, curl, jq, file]
@@ -41,7 +41,7 @@ Use this skill when the user wants a finished AI video produced via Pexo for thi
 
 ## Config & Credit Confirmation
 
-Save credentials safely via `scripts/pexo-configure.sh` (`~/.pexo/config`, shared by local agents on the same computer; get a setup message or API key at `https://pexo.ai/home?account=agents`):
+Save credentials safely via `scripts/pexo-configure.sh` (`~/.pexo/config`, owner-only `0600`; get a setup message or API key at `https://pexo.ai/home?account=agents`):
 ```bash
 printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin
 # Or interactively in terminal:

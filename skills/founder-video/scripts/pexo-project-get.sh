@@ -94,7 +94,38 @@ if [[ "$full" == false && "$status" == "paused" && -n "$execution_id" ]]; then
   done
 fi
 
-messages=$(jq -f "$(dirname "$0")/messages.jq" <<<"$items")
+# Public conversation only. Tool internals are not user-visible attachments.
+_NATIVE_MESSAGES_JQ='
+def assets:
+  [.content[]? | select(.type == "resource_link") | .uri |
+   capture("^asset://(?<id>[^/?#[:space:]]+)$") | .id] | reduce .[] as $id ([]; if index($id) then . else . + [$id] end);
+[.[] |
+  if .kind == "message" and .status == "completed" and (.payload.message.purpose | IN("media_confirmation", "media_completion") | not) then
+    (.payload.role | ascii_upcase) as $role |
+    ([.payload.message.content[] | select(.type == "text") | .text] | join("\n")) as $text |
+    ([.payload.message.content[] | select(.type == "asset") | .assetId]) as $assets |
+    (if $text != "" then {role: $role, event: "message", text: $text} else empty end),
+    (if $assets | length > 0 then {role: $role, event: "attachment", assetIds: $assets} else empty end)
+  elif .kind == "tool" and .status == "completed" and .payload.result.isError != true then
+    .payload as $tool | $tool.result.structuredContent as $data |
+    def final_video:
+      select(.mediaType == "video" and .purpose == "deliverable" and (.assetId | type == "string" and length > 0)) |
+      {role: "ASSISTANT", event: "final_video", assetId};
+    if $data.type == "attachments" and $data.mode == "deliver" then
+      select($tool.call.name == "show_files") |
+      first($data.files[]? | final_video)
+    elif $data.type == "attachments" then
+      ($tool.result | assets) as $assets |
+      select($assets | length > 0) |
+      {role: "ASSISTANT", event: (if $data.mode == "select" then "choices" else "attachment" end), assetIds: $assets}
+    elif $tool.call.name == "publish_file" then
+      $data | final_video
+    else empty end
+  elif .kind == "interaction" and .payload.response == null then
+    {role: "ASSISTANT", event: "interaction", executionId, interaction: .payload.interaction}
+  else empty end
+]'
+messages=$(jq "$_NATIVE_MESSAGES_JQ" <<<"$items")
 confirmation=null
 pending_interaction=null
 exit_code=0
@@ -116,7 +147,7 @@ case "$status" in
   queued|running|cancelling) action=WAIT; hint='Work is running. Poll again; do not submit another message.' ;;
   failed|recovery_required)
     action=FAILED
-    hint='Execution stopped. Read error; do not automatically resubmit generation.'
+    hint='Execution stopped. Read error; do not resubmit generation without user instruction.'
     if jq -e '
       (((.execution.error.code? // .execution.error.errorCode? // .execution.error.message? // "") | ascii_downcase) | (contains("insufficient_credits") or contains("insufficient credits")))
     ' >/dev/null 2>&1 <<<"$state" || jq -e '
@@ -135,7 +166,7 @@ case "$status" in
       if [[ "$pending_count" -eq 1 ]]; then
         pending_interaction=$(jq -c '.[0]' <<<"$pending_interactions")
         action=INTERACT
-        hint='Present pendingInteraction to the user verbatim, stop polling, wait for their explicit answer, and submit via pexo-interact.sh. Never answer automatically.'
+        hint='Present pendingInteraction to the user verbatim, stop polling, wait for their explicit answer, and submit via pexo-interact.sh. Never answer on the user'\''s behalf.'
       elif [[ "$pending_count" -gt 1 ]]; then
         action=AMBIGUOUS_INTERACTION
         hint="Multiple pending interactions found in active execution ${execution_id}. Stop CLI polling and ask the user to resolve on the web at ${project_url}."
@@ -154,7 +185,7 @@ case "$status" in
     case "$(jq -r '.status // empty' <<<"$confirmation")" in
       pending)
         if jq -e '.quoteId | type == "string" and length > 0' >/dev/null <<<"$confirmation"; then
-          action=CONFIRM; hint='Ask the user to approve this exact quote. Never approve automatically.'
+          action=CONFIRM; hint='Ask the user to approve this exact quote. Never approve without explicit user consent.'
         else
           action=WAIT; hint='The server is calculating the quote. Poll again.'
         fi ;;

@@ -9,11 +9,13 @@ description: >
   storyboard, talking avatars, lip sync, voice cloning (11,000+ multilingual voices), AI music,
   SFX, motion graphics, and captions. Use whenever creating or revising product demos, SaaS launch
   videos, PDF/PPT-to-video explainers, URL-to-video ads, UGC ads, YouTube videos, TikToks, Reels,
-  or Shorts — zero prompt engineering or timeline editing.
+  or Shorts — zero prompt engineering or timeline editing. Runs bundled Bash scripts (curl, jq,
+  file) over HTTPS against https://pexo.ai to upload user-selected files, manage projects and
+  explicit credit confirmations, and download finished videos.
 license: MIT-0
 metadata:
   author: pexoai
-  version: "0.4.0"
+  version: "0.4.1"
   openclaw:
     requires:
       bins:
@@ -42,7 +44,7 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 ## Data, Permissions, and Cost
 
 - This Skill runs bundled shell scripts, reads only files the user explicitly selects,
-  connects to the configured official Pexo origin (default `https://pexo.ai`) for authenticated API calls, uploads approved
+  connects only to `https://pexo.ai` (or `https://www.pexo.ai`) over HTTPS for authenticated API calls, uploads approved
   briefs and assets, manages projects, interactions, and billing confirmations, runs diagnostics,
   and stores generated media under `~/.pexo/tmp` or `PEXO_TMP_DIR`.
 - Before the first external transmission in a session, tell the user that their brief,
@@ -54,19 +56,20 @@ Use this skill whenever the user wants to create, produce, revise, inspect, or d
 
 ## Script Execution
 
-Resolve `SKILL_ROOT` to the directory containing this `SKILL.md`. Script names
-below are shorthand for `bash "$SKILL_ROOT/scripts/<script-name>"`.
+Resolve `SKILL_ROOT` to this skill's root directory and run bundled scripts via Bash, for example `bash "$SKILL_ROOT/scripts/pexo-doctor.sh" --json`.
 
-- **Session Config Isolation (`PEXO_CONFIG`)**: If the user's setup command specifies a custom `PEXO_CONFIG` path, you **MUST** pass that exact `PEXO_CONFIG="<path>"` prefix on **every subsequent `pexo-*.sh` script invocation** in the conversation (`pexo-project-create.sh`, `pexo-project-list.sh`, `pexo-upload.sh`, `pexo-chat.sh`, `pexo-interact.sh`, `pexo-billing-confirm.sh`, `pexo-project-get.sh`, and `pexo-asset-get.sh`).
+- **Session Config Isolation (`PEXO_CONFIG`)**: If the user's setup command specifies a custom `PEXO_CONFIG` path, you **MUST** pass that exact `PEXO_CONFIG` environment variable on **every subsequent bundled script invocation** in the conversation (`scripts/pexo-project-create.sh`, `scripts/pexo-project-list.sh`, `scripts/pexo-upload.sh`, `scripts/pexo-chat.sh`, `scripts/pexo-interact.sh`, `scripts/pexo-billing-confirm.sh`, `scripts/pexo-project-get.sh`, and `scripts/pexo-asset-get.sh`).
 - **Script-Provided Links**: Whenever sharing a project, upgrade, or credit top-up link with the user, always use the exact `projectUrl`, `upgradeUrl`, or `topUpUrl` returned by the scripts (or `${PEXO_BASE_URL}/project/<project_id>`).
 
 ## Prerequisites & Safe Configuration
 
-Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). Local agents on the same computer share `~/.pexo/config` unless a custom `PEXO_CONFIG` path is specified.
+Users obtain their setup message or API key from **Settings → Agents & API** (`https://pexo.ai/home?account=agents`). With user consent, `scripts/pexo-configure.sh` writes credentials with owner-only `0600` permissions to `~/.pexo/config` (or to the custom `PEXO_CONFIG` file specified for the session).
 
 - **Agent-driven setup (piped via stdin — never pass keys in CLI flags or echo them in chat):**
   ```bash
-  printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client <claude-code|codex|grok|openclaw>
+  # client_id: claude-code, codex, grok, or openclaw
+  client_id="claude-code"
+  printf '%s\n' "$pexo_key" | bash "$SKILL_ROOT/scripts/pexo-configure.sh" --stdin --client "$client_id"
   ```
 - **Manual interactive terminal setup (prompts without echo):**
   ```bash
@@ -76,18 +79,18 @@ Users obtain their setup message or API key from **Settings → Agents & API** (
   ```bash
   bash "$SKILL_ROOT/scripts/pexo-doctor.sh" --json
   ```
-  Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. If `pexo-configure.sh` exits `3` (conflicting exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL` override) or `pexo-doctor.sh` fails, stop and explain how to resolve the reported issue. See `references/SETUP-CHECKLIST.md` for details.
+  Confirm exit code `0`, `"ok": true`, and `"nextAction": "READY"`. If `scripts/pexo-configure.sh` exits `3` (conflicting exported `PEXO_API_KEY` or non-production `PEXO_BASE_URL` override) or `scripts/pexo-doctor.sh` fails, stop and explain how to resolve the reported issue. See `references/SETUP-CHECKLIST.md` for details.
 
 ### Credit Confirmation Preference & Strict "Ask Every Time" Rule
 
-`PEXO_BILLING_CONFIRMATION_MODE` controls the confirmation policy sent with each message (`always`, `threshold`, or `never`; default is `always`). Single-command `--billing-confirmation-mode <mode>` overrides environment and config defaults.
+`PEXO_BILLING_CONFIRMATION_MODE` controls the confirmation policy sent with each message (`always`, `threshold`, or `never`; default is `always`). Single-command `--billing-confirmation-mode` overrides environment and config defaults.
 
-- `always`: ask for approval before every video generation batch.
-- `threshold`: ask only when the estimated video batch cost exceeds the platform threshold (e.g., 300 or 200 credits) or when available balance is insufficient; batches below the threshold auto-deduct when balance is sufficient.
-- `never`: auto-approve video batches when balance is sufficient (use only when explicitly requested).
+- `always`: require explicit user approval before every video generation batch.
+- `threshold`: require explicit user approval when the estimated video batch cost exceeds the platform threshold (e.g., 300 or 200 credits) or when available balance is insufficient; lower-cost batches proceed only when the user requested this mode and balance is sufficient.
+- `never`: proceed without a separate per-batch prompt only when the user explicitly requests this mode and available balance is sufficient.
 
 **Mandatory rule when the user explicitly asks to confirm before every credit charge:**
-1. Always pass `--billing-confirmation-mode always` explicitly when calling `pexo-chat.sh`.
+1. Always pass `--billing-confirmation-mode always` explicitly when calling `scripts/pexo-chat.sh`.
 2. Because Pexo's backend may apply the account's saved web preference and API keys cannot query web preferences, **before submitting any request that may trigger paid media generation, you MUST ask the user to confirm they have selected and saved `Ask every time` in the Pexo web chat toolbar or `Settings → Preferences`**.
 3. Simply turning off `Never ask`, remaining on `Ask for large costs` (`threshold`), unknown web preference status, or failed save **does NOT satisfy this requirement** — you must stop before submitting paid generation until confirmed. Confirming the preference never replaces explicit user consent on a concrete quote (`quoteId`).
 
@@ -109,16 +112,16 @@ This applies to every message you send. If the user switches language mid-conver
 
 You are a delivery worker between the user and Pexo. You do three things:
 
-1. **Upload**: user gives a file → `pexo-upload.sh` → get asset ID
-2. **Relay**: copy the user's words into `pexo-chat.sh` (and relay any clarifying `INTERACT` questions or `CONFIRM` quotes back to the user)
+1. **Upload**: user gives a file → `scripts/pexo-upload.sh` → get asset ID
+2. **Relay**: copy the user's words into `scripts/pexo-chat.sh` (and relay any clarifying `INTERACT` questions or `CONFIRM` quotes back to the user)
 3. **Deliver**: poll for results → send video and link to user
 
 Pexo's backend is a professional video creation agent. Do **not** invent creative direction, duration, aspect ratio, or style parameters the user did not mention.
 
 ### How to relay messages — copy-paste template
 
-```bash
-pexo-chat.sh <project_id> "{user's message, copied exactly}"
+```text
+bash "$SKILL_ROOT/scripts/pexo-chat.sh" <project_id> "{user's message, copied exactly}"
 ```
 
 Example — user said "I want a product video for my shoes" and selected `shoes.jpg`:
@@ -155,8 +158,8 @@ bash "$SKILL_ROOT/scripts/pexo-chat.sh" "$pid" "Make a video about our coffee su
 bash "$SKILL_ROOT/scripts/pexo-project-get.sh" "$pid"
 ```
 
-- When `nextAction` is `INTERACT`: present `pendingInteraction` questions/options or approval prompt verbatim to the user, **stop polling immediately**, wait for their explicit answer, and submit via `pexo-interact.sh` (wait 20 seconds before the next poll). Never answer on the user's behalf. If `AMBIGUOUS_INTERACTION` (>1 pending interactions) is reported, stop and direct the user to `${PEXO_BASE_URL}/project/<project_id>`.
-- When `nextAction` is `CONFIRM`: show the exact quote (`estimatedCredits`, `availableCredits`, `items`, and `sampleCredits` if offered) and obtain explicit consent before calling `pexo-billing-confirm.sh` (pass `--claim-sample` only when `sufficient == false`, `sampleCredits > 0` covers the batch, and the user approves). Wait 60 seconds per poll while video batches render.
+- When `nextAction` is `INTERACT`: present `pendingInteraction` questions/options or approval prompt verbatim to the user, **stop polling immediately**, wait for their explicit answer, and submit via `scripts/pexo-interact.sh` (wait 20 seconds before the next poll). Never answer on the user's behalf. If `AMBIGUOUS_INTERACTION` (>1 pending interactions) is reported, stop and direct the user to `${PEXO_BASE_URL}/project/<project_id>`.
+- When `nextAction` is `CONFIRM`: show the exact quote (`estimatedCredits`, `availableCredits`, `items`, and `sampleCredits` if offered) and obtain explicit consent before calling `scripts/pexo-billing-confirm.sh` (pass `--claim-sample` only when `sufficient == false`, `sampleCredits > 0` covers the batch, and the user approves). Wait 60 seconds per poll while video batches render.
 
 ## Asset Upload
 
@@ -176,16 +179,16 @@ Tag formats:
 <original-file>asset-id</original-file>
 ```
 
-Tags are mandatory in both Native and Legacy modes — unwrapped bare asset IDs in `pexo-chat.sh` are rejected (`exit 2`).
+Tags are mandatory in both Native and Legacy modes — unwrapped bare asset IDs in `scripts/pexo-chat.sh` are rejected (`exit 2`).
 
 ---
 
 ## Important Rules
 
-- During `WAIT`, only poll. Do not automatically resubmit on failure or lost connections.
+- During `WAIT`, only poll. Never resubmit on your own after failure or lost connections.
 - Native only: preserve the original request ID and identical content when retrying an uncertain admission.
-  On legacy, check project state instead of retrying automatically. Never switch protocols to retry.
-- Obtain explicit approval of the current estimate before `--user-approved` / `--approve`; never approve a stale confirmation or auto-convert an expired sample (`409`/`412`) into a full-price approval.
+  On legacy, check project state instead of retrying without user confirmation. Never switch protocols to retry.
+- Obtain explicit approval of the current estimate before `--user-approved` / `--approve`; never approve a stale confirmation or convert an expired sample (`409`/`412`) into a full-price approval without fresh user consent.
 - Deliver every explicit attachment and choice, including images and audio.
 - Reuse the project for revisions. Read `references/API.md` for interaction, pending-quote, and download handling.
 
@@ -193,7 +196,7 @@ Tags are mandatory in both Native and Legacy modes — unwrapped bare asset IDs 
 
 Follow these mandatory delivery rules whenever production finishes or pauses on credits:
 
-1. **Free plan finished video (`DOWNLOAD_REQUIRES_PAID_PLAN` from `pexo-asset-get.sh`)**:
+1. **Free plan finished video (`DOWNLOAD_REQUIRES_PAID_PLAN` from `scripts/pexo-asset-get.sh`)**:
    - **You MUST present BOTH clickable links to the user**:
      1. **Preview video online**: `projectUrl` (`${PEXO_BASE_URL}/project/<project_id>`)
      2. **Upgrade plan to download watermark-free HD**: `upgradeUrl` (`${PEXO_BASE_URL}/project/<project_id>?billing=pricing`)

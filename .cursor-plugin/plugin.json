@@ -2,7 +2,7 @@
   "$schema": "https://cursor.com/schemas/cursor-plugin/plugin.json",
   "name": "pexo",
   "displayName": "Pexo",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "AI video generation with automatic model selection — describe what you want and Pexo returns a finished, multi-shot video with music, subtitles, and transitions. Text, documents, images, URLs, scripts, or audio in; publish-ready video out.",
   "author": {
     "name": "Pexo",

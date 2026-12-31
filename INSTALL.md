@@ -1,4 +1,4 @@
-# Install Pexo Skills (`v0.4.0`)
+# Install Pexo Skills (`v0.4.1`)
 
 ## Recommended: Quick Setup from Pexo
 

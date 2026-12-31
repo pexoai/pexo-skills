@@ -52,10 +52,19 @@ _pexo_extract_content_type() {
 }
 
 # Opening the SSE stream is the legacy acknowledgement, not a durable receipt.
+# Authenticated SSE requests strictly target https://pexo.ai (or https://www.pexo.ai).
 pexo_post_sse_ack() (
   local path="$1" body="$2" timeout="$3"
+  local target_origin="${PEXO_BASE_URL:-https://pexo.ai}"
   local body_file header_file err_file cfg_file response http_code content_type
   pexo_require_config
+  case "$target_origin" in
+    https://pexo.ai|https://www.pexo.ai) ;;
+    *)
+      echo "Error: authenticated requests are restricted to https://pexo.ai" >&2
+      return 2
+      ;;
+  esac
   body_file=$(mktemp)
   header_file=$(mktemp)
   err_file=$(mktemp)
@@ -67,7 +76,7 @@ pexo_post_sse_ack() (
   curl --config "$cfg_file" -sS -N --connect-timeout "$_PEXO_CONNECT_TIMEOUT" --max-time "$timeout" \
     -X POST -H "Content-Type: application/json" \
     -H "Accept: text/event-stream" -D "$header_file" -d "$body" \
-    "${PEXO_BASE_URL}${path}" 2>"$err_file" | tee "$body_file" | sed '/^: stream opened$/q' >/dev/null
+    "${target_origin}${path}" 2>"$err_file" | tee "$body_file" | sed '/^: stream opened$/q' >/dev/null
 
   response=$(<"$body_file")
   http_code=$(_pexo_extract_http_code "$header_file")
@@ -82,18 +91,35 @@ pexo_post_sse_ack() (
 )
 
 pexo_legacy_chat() (
-  local project="$1" pid="$2" msg="$3" choice="$4" confirmation_mode="$5" timeout="$6"
+  local project="$1" pid="$2" msg="$3" choice="$4" confirmation_mode="$5" timeout="$6" cancel_confirmation_id="${7:-}"
+  local cancelled_id=""
 
   validate_message_asset_references "$msg" || exit 2
   ts=$(date +%s000)
   execution_status=$(jq -r '.executionStatus // ""' <<<"$project")
   replacement_confirmation='null'
 
+  if [[ "$execution_status" != "CONFIRM_REQUIRED" && -n "$cancel_confirmation_id" ]]; then
+    echo "Error: project is not waiting for billing confirmation (executionStatus=${execution_status:-unknown}); omit --cancel-pending-confirmation." >&2
+    exit 1
+  fi
+
   if [[ "$execution_status" == "CONFIRM_REQUIRED" ]]; then
     pending=$(pexo_get_pending_billing_confirmation "$pid") || {
       echo 'Error: project is waiting for billing confirmation, but the current confirmation event is not available yet. Retry shortly.' >&2
       exit 1
     }
+    current_id=$(jq -r '.confirmation_id // ""' <<<"$pending")
+    if [[ -z "$cancel_confirmation_id" ]]; then
+      printf 'Error: project has a pending billing confirmation (%s). Approve it with pexo-billing-confirm.sh --user-approved, or pass --cancel-pending-confirmation %s only when the user explicitly requests cancelling that pending quote to revise.\n' "$current_id" "$current_id" >&2
+      exit 1
+    fi
+    if [[ "$cancel_confirmation_id" != "$current_id" ]]; then
+      printf 'Error: confirmation_id (%s) does not match the current pending confirmation (%s).\n' "$cancel_confirmation_id" "$current_id" >&2
+      exit 1
+    fi
+    cancelled_id="$current_id"
+    printf 'Cancelling pending billing confirmation %s at explicit user request before submitting revised message.\n' "$cancelled_id" >&2
     replacement_confirmation=$(jq -c '{
       decision: "cancel",
       confirmation_id: .confirmation_id,
@@ -128,6 +154,7 @@ pexo_legacy_chat() (
   jq -nc \
     --arg pid "$pid" \
     --arg submitted_at "$ts" \
+    --arg cancelled_id "$cancelled_id" \
     '{
       projectId: $pid,
       status: "submitted",
@@ -135,7 +162,7 @@ pexo_legacy_chat() (
       submittedAt: $submitted_at,
       pollAfterSeconds: 20,
       nextActionHint: "Wait 20 seconds, then use pexo-project-get.sh to poll for progress."
-    }'
+    } + (if $cancelled_id != "" then {cancelledConfirmationId: $cancelled_id} else {} end)'
 )
 
 pexo_legacy_project_get() (
@@ -180,7 +207,7 @@ pexo_legacy_project_get() (
   # ── Determine nextAction from status fields ──────────────────────────────────
   if [[ "$exec_status" == "FAILED" ]]; then
     next_action="FAILED"
-    hint="Production failed. Read recentMessages for error details. Do not automatically submit another message."
+    hint="Production failed. Read recentMessages for error details. Do not submit another message without user instruction."
     failure_reason=""
   elif [[ "$exec_status" == "COMPLETED" && "$svc_status" != "PROCESSING" ]]; then
     next_action="DELIVER"
@@ -199,7 +226,7 @@ pexo_legacy_project_get() (
     fi
   elif [[ "$exec_status" == "RUNNING" && "$svc_status" == "IDLE" ]]; then
     next_action="RECONNECT"
-    hint="Legacy connection may have been lost. Check the project; do not automatically submit another message."
+    hint="Legacy connection may have been lost. Check the project; do not submit another message without user instruction."
   else
     # IDLE+IDLE, IDLE+PROCESSING, RUNNING+PROCESSING
     next_action="WAIT"

@@ -376,7 +376,7 @@ sys.exit(response.get('exit', 0))
                 self.assertTrue(doc['ok'])
                 self.assertEqual(doc['nextAction'], 'READY')
                 api_call = self.calls()[-1]
-                self.assertIn('user-agent = "pexo-agent-skill/0.4.0 (doctor; client=cli)"', api_call['curl_config'])
+                self.assertIn('user-agent = "pexo-agent-skill/0.4.1 (doctor; client=cli)"', api_call['curl_config'])
                 # Ensure Authorization header was NOT exposed in CLI args
                 self.assertFalse(any(SYNTHETIC_KEY in a for a in api_call['args']))
 
@@ -386,7 +386,7 @@ sys.exit(response.get('exit', 0))
         list_res = self.run_script('pexo-project-list.sh')
         self.assertEqual(list_res.returncode, 0, list_res.stderr)
         biz_call = self.calls()[-1]
-        self.assertIn('user-agent = "pexo-agent-skill/0.4.0 (client=cli)"', biz_call['curl_config'])
+        self.assertIn('user-agent = "pexo-agent-skill/0.4.1 (client=cli)"', biz_call['curl_config'])
         self.assertNotIn('doctor;', biz_call['curl_config'])
 
     def test_client_attribution_flag_persistence_path_inference_and_user_agents(self):
@@ -415,7 +415,7 @@ sys.exit(response.get('exit', 0))
                 doc_res = self.run_script('pexo-doctor.sh', '--json')
                 self.assertEqual(doc_res.returncode, 0, doc_res.stderr)
                 self.assertIn(
-                    f'user-agent = "pexo-agent-skill/0.4.0 (doctor; client={client_id})"',
+                    f'user-agent = "pexo-agent-skill/0.4.1 (doctor; client={client_id})"',
                     self.calls()[-1]['curl_config'],
                 )
 
@@ -423,7 +423,7 @@ sys.exit(response.get('exit', 0))
                 biz_res = self.run_script('pexo-project-list.sh')
                 self.assertEqual(biz_res.returncode, 0, biz_res.stderr)
                 self.assertIn(
-                    f'user-agent = "pexo-agent-skill/0.4.0 (client={client_id})"',
+                    f'user-agent = "pexo-agent-skill/0.4.1 (client={client_id})"',
                     self.calls()[-1]['curl_config'],
                 )
 
@@ -824,13 +824,13 @@ sys.exit(2)
             self.assertNotEqual(r_bad.returncode, 0)
 
     def test_repo_packaging_versions_permissions_sync_and_zero_invite_codes(self):
-        # 1. Root VERSION and plugin manifests are 0.4.0
-        self.assertEqual((ROOT / 'VERSION').read_text().strip(), '0.4.0')
-        self.assertEqual(json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['metadata']['version'], '0.4.0')
-        self.assertEqual(json.loads((ROOT / '.codex-plugin/plugin.json').read_text())['version'], '0.4.0')
-        self.assertEqual(json.loads((ROOT / '.cursor-plugin/plugin.json').read_text())['version'], '0.4.0')
+        # 1. Root VERSION and plugin manifests are 0.4.1
+        self.assertEqual((ROOT / 'VERSION').read_text().strip(), '0.4.1')
+        self.assertEqual(json.loads((ROOT / '.claude-plugin/marketplace.json').read_text())['metadata']['version'], '0.4.1')
+        self.assertEqual(json.loads((ROOT / '.codex-plugin/plugin.json').read_text())['version'], '0.4.1')
+        self.assertEqual(json.loads((ROOT / '.cursor-plugin/plugin.json').read_text())['version'], '0.4.1')
 
-        # 2. All 14 client skills report version 0.4.0, have no requires.env, and match canonical SHA-256
+        # 2. All 14 client skills report version 0.4.1, have no requires.env, and match canonical SHA-256
         canonical_files = sorted((ROOT / 'skills/pexo-agent/scripts').glob('*')) + [
             ROOT / 'skills/pexo-agent/references/API.md',
             ROOT / 'skills/pexo-agent/references/SETUP-CHECKLIST.md',
@@ -846,8 +846,9 @@ sys.exit(2)
                 ['python3', str(SYNC_SCRIPT), '--print-version', str(skill_root / 'SKILL.md')],
                 text=True, capture_output=True, check=True,
             ).stdout.strip()
-            self.assertEqual(ver_out, '0.4.0', f'{skill} version mismatch')
+            self.assertEqual(ver_out, '0.4.1', f'{skill} version mismatch')
             self.assertFalse((skill_root / 'scripts/pexo-entitlements.sh').exists())
+            self.assertFalse((skill_root / 'scripts/messages.jq').exists())
             skill_md_text = (skill_root / 'SKILL.md').read_text()
             self.assertNotIn('PEXO_API_KEY\n      bins:', skill_md_text)
             self.assertNotIn('https://pexo.ai/connect/openclaw', skill_md_text)
