@@ -5,7 +5,7 @@ const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY || "";
 const FAL_KEY = process.env.FAL_KEY || "";
 const VALID_PRO_KEYS = (process.env.VALID_PRO_KEYS || "").split(",").filter(Boolean);
 
-const DEFAULT_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb";
+const DEFAULT_VOICE_ID = "6WwXjDDEMyNmFG95zycZ";
 const DEFAULT_TTS_MODEL = "eleven_multilingual_v2";
 
 fal.config({ credentials: FAL_KEY });

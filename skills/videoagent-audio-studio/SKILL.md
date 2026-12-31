@@ -70,7 +70,7 @@ When user asks to "narrate", "read aloud", "say", or "create a voice-over":
 ```
 Use MCP tool: text_to_speech
   text: "<the text to narrate>"
-  voice_id: "JBFqnCBsd6RMkjVDRZzb"   # Default: "George" (professional, neutral)
+  voice_id: "6WwXjDDEMyNmFG95zycZ"   # Default: "Eldrin" (crisp British baritone)
   model_id: "eleven_multilingual_v2"   # Use "eleven_turbo_v2_5" for low latency
 ```
 
@@ -113,7 +113,7 @@ Use MCP tool: voice_add
 ```
 → Route to: text_to_speech
   text: "Welcome to our product launch"
-  voice_id: "JBFqnCBsd6RMkjVDRZzb"
+  voice_id: "6WwXjDDEMyNmFG95zycZ"
   model_id: "eleven_multilingual_v2"
 ```
 
