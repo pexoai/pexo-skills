@@ -15,6 +15,7 @@ TARGETS = (
 CLIENT_SKILLS = ('pexo-agent', *TARGETS)
 DEPRECATED_RELATIVE_FILES = (
     Path('scripts/pexo-entitlements.sh'),
+    Path('scripts/messages.jq'),
 )
 
 

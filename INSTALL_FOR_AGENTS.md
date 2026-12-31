@@ -1,4 +1,4 @@
-# pexo-skills — Installation Guide for AI Agents (`v0.4.0`)
+# pexo-skills — Installation Guide for AI Agents (`v0.4.1`)
 
 Read this entire file, then follow the steps. Never echo a user's `sk-...` API key in chat or pass it in CLI flags.
 

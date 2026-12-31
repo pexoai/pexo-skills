@@ -358,7 +358,12 @@ sys.exit(response.get('exit',0))
     def test_legacy_new_message_cancels_exact_previous_quote(self):
         self.legacy_quote()
         self.legacy_sse()
-        self.run_client('pexo-chat.sh', 'project', 'Make it shorter')
+        blocked = self.run_client('pexo-chat.sh', 'project', 'Make it shorter', ok=False)
+        self.assertIn('--cancel-pending-confirmation', blocked.stderr)
+        self.run_client('pexo-chat.sh', 'project', 'Make it shorter', '--cancel-pending-confirmation', 'stale-quote', ok=False)
+        self.assertEqual(self.posts(), [])
+        submitted = self.run_client('pexo-chat.sh', 'project', 'Make it shorter', '--cancel-pending-confirmation', 'legacy-quote')
+        self.assertEqual(submitted['cancelledConfirmationId'], 'legacy-quote')
         self.assertEqual(self.posts()[0]['body']['billing_confirmation_response'],
                          {'decision': 'cancel', 'confirmation_id': 'legacy-quote', 'tool_call_ids': ['call'],
                           'items': [{'tool_call_id': 'call', 'tool_name': 'video_generate'}]})

@@ -298,7 +298,7 @@ else
       sticky_bit=$(( lead_digit & 1 ))
     fi
     if (( (other_digit & 2) != 0 && sticky_bit == 0 )); then
-      printf 'Error: refusing to store API key inside world-writable directory without sticky bit (%s, mode %s).\n' "$parent_dir" "$parent_mode" >&2
+      printf 'Error: refusing to store API key inside directory with overly broad permissions and no sticky bit (%s, mode %s; restrict with chmod 700).\n' "$parent_dir" "$parent_mode" >&2
       exit 1
     fi
   fi

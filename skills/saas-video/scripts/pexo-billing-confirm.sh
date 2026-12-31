@@ -140,7 +140,7 @@ if ! result=$(pexo_post "$path" "$body" 2>"$post_err_file"); then
   http_code=$(jq -r '.httpCode // 0' <<<"$post_err" 2>/dev/null || echo 0)
   if [[ "$http_code" == "409" || "$http_code" == "412" ]]; then
     printf '%s\n' "$post_err" >&2
-    echo "Error: quote changed or sample eligibility expired (HTTP $http_code). Re-read current status via pexo-project-get.sh and obtain fresh user consent; never auto-convert to a full-price approval." >&2
+    echo "Error: quote changed or sample eligibility expired (HTTP $http_code). Re-read current status via pexo-project-get.sh and obtain fresh user consent; never convert to a full-price approval without explicit consent." >&2
   elif [[ "$http_code" == "0" ]]; then
     printf '%s\n' "$post_err" >&2
     echo "Error: confirmation request timed out or lost connection. Run pexo-project-get.sh first to inspect whether the decision was already recorded." >&2

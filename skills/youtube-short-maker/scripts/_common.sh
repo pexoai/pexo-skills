@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 077
 
-_PEXO_SKILL_VERSION="0.4.0"
+_PEXO_SKILL_VERSION="0.4.1"
 _PEXO_CONFIG="${PEXO_CONFIG:-$HOME/.pexo/config}"
 _PEXO_PRODUCTION_BASE_URL="https://pexo.ai"
 _PEXO_REQUESTED_BASE_URL="${PEXO_BASE_URL:-}"
@@ -346,6 +346,11 @@ _pexo_request_json() (
   local method="$1" path="$2" body="${3:-}"
   shift 3
   pexo_require_config || return
+  local target_origin="${PEXO_BASE_URL:-https://pexo.ai}"
+  case "$target_origin" in
+    https://pexo.ai|https://www.pexo.ai) ;;
+    *) _pexo_emit_error 0 "" "Unsupported Pexo API origin"; return 2 ;;
+  esac
   local body_file err_file http_code response
   body_file=$(mktemp)
   err_file=$(mktemp)
@@ -354,7 +359,7 @@ _pexo_request_json() (
     -X "$method" -H "Content-Type: application/json"
     -o "$body_file" -w '%{http_code}')
   [[ -z "$body" ]] || args+=(-d "$body")
-  if ! http_code=$(_pexo_curl_config | curl "${args[@]}" "$@" "${PEXO_BASE_URL}${path}" 2>"$err_file"); then
+  if ! http_code=$(_pexo_curl_config | curl "${args[@]}" "$@" "${target_origin}${path}" 2>"$err_file"); then
     _pexo_emit_error 0 "" "$(cat "$err_file")"
     return 1
   fi

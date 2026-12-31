@@ -86,11 +86,11 @@ A general agent, scenario-specific shortcuts, and lower-level creative and studi
 
 | Skill | Description |
 |-------|-------------|
-| [pexo-agent](skills/pexo-agent/) | End-to-end video production agent (`v0.4.0`). Turns prompts, URLs, PDFs, PPT decks, docs, images, or footage into finished videos of any length (short clips to multi-minute productions) in 16:9, 9:16, or 1:1 across Seedance 2.6/2.5/2.0, Kling 4.0/3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs. |
+| [pexo-agent](skills/pexo-agent/) | End-to-end video production agent (`v0.4.1`). Turns prompts, URLs, PDFs, PPT decks, docs, images, or footage into finished videos of any length (short clips to multi-minute productions) in 16:9, 9:16, or 1:1 across Seedance 2.6/2.5/2.0, Kling 4.0/3.0, Veo, Hailuo (MiniMax), Nano Banana, GPT Image, Seedream, and ElevenLabs. |
 
 ### Scenario skills
 
-Focused entry points to the same Pexo agent (`v0.4.0`):
+Focused entry points to the same Pexo agent (`v0.4.1`):
 
 | Skill | For |
 |-------|-----|

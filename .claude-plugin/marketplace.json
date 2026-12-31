@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "AI video generation skills with automatic model selection across 10+ engines.",
-    "version": "0.4.0"
+    "version": "0.4.1"
   },
   "plugins": [
     {

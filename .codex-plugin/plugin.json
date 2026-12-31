@@ -1,6 +1,6 @@
 {
   "name": "pexo",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "AI video generation with automatic model selection — describe what you want and Pexo picks the best model across 10+ engines (Seedance, Kling, Veo, Sora, and more), writes the prompts, generates every shot, and returns a finished, multi-shot video with music, subtitles, and transitions.",
   "author": {
     "name": "Pexo",
